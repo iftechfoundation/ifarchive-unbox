@@ -1,3 +1,5 @@
 app/data
 app/node_modules
 data
+test/node_modules
+test/package-lock.json

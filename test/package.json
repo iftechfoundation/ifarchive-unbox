@@ -1,0 +1,18 @@
+{
+  "name": "ifarchive-unbox-tests",
+  "version": "0.1.0",
+  "description": "IF Archive unboxing proxy",
+  "author": "Dannii Willis <curiousdannii@gmail.com>",
+  "license": "MIT",
+  "repository": "curiousdannii/ifarchive-unbox",
+  "type": "module",
+  "devDependencies": {
+    "@types/superagent": "^8.1.11",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "test": "./runtests.sh"
+  }
+}
