@@ -1,6 +1,10 @@
 import request from 'supertest'
 import {describe, test} from 'vitest'
 
+import {setup} from './setup.ts'
+
+setup()
+
 const server_path = 'http://localhost:80'
 const server = request(server_path)
 
@@ -96,4 +100,12 @@ describe('Unicode', () => {
         .expect('Content-Type', 'text/html; charset=utf-8')
         .expect(/Интерактивная Литература\.pdf/)
     })*/
+})
+
+describe('Redirects', () => {
+    test('Redirects file with wrong case', async () => {
+        await server.get('/23trpo9d1a/sherl101.jpg')
+        .expect(301)
+        .expect('Location', '/23trpo9d1a/SHERL101.JPG')
+    })
 })
