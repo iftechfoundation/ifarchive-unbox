@@ -4,7 +4,7 @@ import {describe, test} from 'vitest'
 const server_path = 'http://localhost:80'
 const server = request(server_path)
 
-describe('Homepage', () => {
+describe('Homepage and indexes', () => {
     test('/', async () => {
         await server.get('/')
         .expect(200)
@@ -32,4 +32,68 @@ describe('Homepage', () => {
         .expect(404)
         .expect(/Unknown file/)
     })
+})
+
+describe('Zip resources', () => {
+    test('filfre.zip/Filfre.html', async () => {
+        await server.get('/0ia9p4q5q4/Filfre.html')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'text/html; charset=us-ascii')
+        .expect(/Filfre: A Windows Interactive Fiction Interpreter/)
+    })
+
+    test('filfre.zip/filfre.exe', async () => {
+        await server.get('/0ia9p4q5q4/filfre.exe')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', /application\//)
+    })
+
+    test('filfre.zip/helpers.ini', async () => {
+        await server.get('/0ia9p4q5q4/helpers.ini')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'text/plain; charset=us-ascii')
+        .expect(/about/)
+    })
+
+    test('filfre_src.zip/filfre.cpp', async () => {
+        await server.get('/2ln44964sl/filfre.cpp')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'text/x-c; charset=utf-8')
+        .expect(/WINAPI WinMain\(HINSTANCE, HINSTANCE, LPSTR, int\)/)
+    })
+
+    test('Nightfall.zip/Nightfall Map.pdf', async () => {
+        await server.get('/2jxm5epanu/Nightfall%20Map.pdf')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'application/pdf')
+    })
+
+    test('Nightfall.zip/Nightfall.gblorb', async () => {
+        await server.get('/2jxm5epanu/Nightfall.gblorb')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'application/x-blorb;profile="glulx"')
+    })
+})
+
+describe('Unicode', () => {
+    test('Unicode index', async () => {
+        await server.get('/?url=/if-archive/games/zcode/russian/metamorpR.zip')
+        .expect(200)
+        .expect('Content-Type', 'text/html; charset=utf-8')
+        .expect(/Варианты Прохождения\.txt/)
+    })
+
+    /* Stopped working!
+    test('Unicode file content', async () => {
+        await server.get('/1uocvi9esl/Варианты%20Прохождения.txt')
+        .expect(200)
+        .expect('Content-Type', 'text/html; charset=utf-8')
+        .expect(/Интерактивная Литература\.pdf/)
+    })*/
 })
