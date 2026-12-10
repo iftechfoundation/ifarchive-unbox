@@ -1,0 +1,48 @@
+/*
+
+IF Archive Unboxing server: Options
+===================================
+
+Copyright (c) 2026 Dannii Willis
+MIT licenced
+https://github.com/iftechfoundation/ifarchive-unbox
+
+*/
+
+use std::error::Error;
+use std::fs::File;
+use std::io::BufReader;
+
+use serde::Deserialize;
+
+const OPTIONS_JSON_PATH: &str = "data/options.json";
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct UnboxerOptions {
+    pub domain: String,
+    #[serde(default)]
+    pub index: UnboxerOptionsIndex,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct UnboxerOptionsIndex {
+    pub index_url: String,
+    pub recheck_period: u32,
+}
+
+impl Default for UnboxerOptionsIndex {
+    fn default() -> Self {
+        UnboxerOptionsIndex {
+            index_url: String::from("https://ifarchive.org/indexes/Master-Index.xml"),
+            recheck_period: 5,
+        }
+    }
+}
+
+pub fn load_options_from_file() -> Result<UnboxerOptions, Box<dyn Error>> {
+    let file = File::open(OPTIONS_JSON_PATH)?;
+    let reader = BufReader::new(file);
+    let options = serde_json::from_reader(reader)?;
+    Ok(options)
+}

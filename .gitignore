@@ -1,5 +1,6 @@
 app/data
 app/node_modules
+app-rust/target
 data
 test/node_modules
 test/package-lock.json
