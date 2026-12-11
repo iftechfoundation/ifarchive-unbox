@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{{#if title}}{{title}} - {{/if}}IF Archive Unboxing Service</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://ifarchive.org/misc/ifarchive.css">
+    {{#if canonical}}<link rel="canonical" href="{{canonical}}">{{/if}}
+    <script src="https://ifarchive.org/misc/darkmode.js" type="text/javascript"></script>
+</head>
+<body class="SysMode">
+    <div id="unboxpage" class="Page">
+        <div class="Header">
+            <h1><a href="/">IF Archive Unboxing Service</a></h1>
+        </div>
+
+        {{> @partial-block}}
+
+        <div class="Footer">
+            <p>The <a href="https://ifarchive.org/">IF Archive</a> is a public service of the <a href="https://iftechfoundation.org/">Interactive Fiction Technology Foundation</a>.</p>
+            <p><a href="https://github.com/iftechfoundation/ifarchive-unbox">About the Unboxing Service</a>
+                <span id="jsdash" class="Hide">-</span>
+                <button id="toggletheme" class="FootWidget Hide">&#x25D0; Theme</button>
+            </p>
+        </div>
+    </div>
+</body>
+</html>

@@ -12,6 +12,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 use std::borrow::Cow;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ahash::{AHashMap, AHashSet};
@@ -32,10 +33,11 @@ const INDEX_XML_PATH: &str = "data/Master-Index.xml";
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FileHash(u64);
 
-impl From<&[u8]> for FileHash {
-    fn from(src: &[u8]) -> Self {
+impl From<&str> for FileHash {
+    fn from(path: &str) -> Self {
+        let hash = Sha512::digest(path);
         let mut bytes = [0; 8];
-        bytes[2..].copy_from_slice(&src[0..6]);
+        bytes[2..].copy_from_slice(&hash.as_slice()[0..6]);
         FileHash(u64::from_be_bytes(bytes))
     }
 }
@@ -46,6 +48,8 @@ impl Display for FileHash {
     }
 }
 
+pub type ArchiveIndexShared = Arc<RwLock<ArchiveIndex>>;
+
 #[derive(Default)]
 pub struct ArchiveIndex {
     client: Client,
@@ -55,7 +59,7 @@ pub struct ArchiveIndex {
     pub blocked_files: AHashSet<FileHash>,
     pub hash_to_file: AHashMap<FileHash, ArchiveIndexFileData>,
     pub path_to_hash: AHashMap<String, FileHash>,
-    pub symlinked_dirs: AHashMap<String, String>,
+    pub symlinked_dirs: Vec<(String, String)>,
     pub symlinked_files: AHashMap<String, String>,
 }
 
@@ -66,7 +70,7 @@ pub struct ArchiveIndexFileData {
 }
 
 impl ArchiveIndex {
-    pub async fn new(options: &UnboxerOptions, client: &Client) -> Result<Self, Box<dyn Error>> {
+    pub async fn new(options: &UnboxerOptions, client: &Client) -> Result<ArchiveIndexShared, Box<dyn Error>> {
         let mut etag: String = String::new();
 
         // Check if we have a saved copy of the index, and if it's out of date
@@ -83,7 +87,7 @@ impl ArchiveIndex {
 
         index.check_for_updates(true).await?;
 
-        Ok(index)
+        Ok(Arc::new(RwLock::new(index)))
     }
 
     /** Check if the IF Archive's Master-Index.xml has been updated */
@@ -176,10 +180,10 @@ impl ArchiveIndex {
             if let Some(symlink) = file.symlink {
                 match symlink {
                     Symlink::Dir {name} => {
-                        self.symlinked_dirs.insert(file_path.to_string(), name[11..].to_string());
+                        self.symlinked_dirs.push((file_path.to_string(), name[11..].to_string()));
                     },
                     Symlink::File {path} => {
-                        if supported_zip_format(&file_path) {
+                        if supported_zip_format(file_path) {
                             // Resolve the relative path
                             self.symlinked_files.insert(file_path.to_string(), path_clean::clean(format!("{}{}", file_path, path)).into_string().expect("path somehow had bad unicode"));
                         }
@@ -187,9 +191,9 @@ impl ArchiveIndex {
                 }
             }
             // Regular files
-            else if supported_zip_format(&file_path) {
+            else if supported_zip_format(file_path) {
                 // We use 48 bits of the sha512 hash of the path
-                let hash = FileHash::from(Sha512::digest(&file_path).as_slice());
+                let hash = FileHash::from(file_path);
                 self.hash_to_file.insert(hash, ArchiveIndexFileData {
                     path: file_path.to_string(),
                     timestamp: UNIX_EPOCH + Duration::from_secs(file.rawdate.expect("file has no rawdate")),

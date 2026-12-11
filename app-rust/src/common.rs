@@ -9,6 +9,10 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 */
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 /** Is a file path for a supported zip format? */
 pub fn supported_zip_format(path: &str) -> bool {
     let suffix = path[(path.len().saturating_sub(7))..].to_lowercase();
@@ -20,3 +24,6 @@ pub fn supported_zip_format(path: &str) -> bool {
     }
     false
 }
+
+/** Valid IF Archive URL domains */
+pub static VALID_ORIGINS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(https?://(mirror\.|www\.)?ifarchive\.org)?/").unwrap());

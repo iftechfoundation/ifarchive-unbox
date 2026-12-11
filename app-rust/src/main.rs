@@ -11,21 +11,30 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 #![forbid(unsafe_code)]
 
-use reqwest::Client;
-
+mod app;
 mod archive_index;
 mod common;
 mod options;
+mod templates;
 
+use app::*;
 use archive_index::*;
 use common::*;
 use options::*;
+use templates::*;
 
 #[tokio::main]
 async fn main() {
     let options = options::load_options_from_file().unwrap();
 
-    let client = Client::new();
+    let client = reqwest::Client::new();
 
-    let _archive_index = ArchiveIndex::new(&options, &client).await.unwrap();
+    let archive_index = ArchiveIndex::new(&options, &client).await.unwrap();
+
+    let app = setup_router(&archive_index, &options);
+
+    let port: u32 = std::env::var("PORT").map_or(8080, |port| port.parse().expect("PORT was not a number"));
+    println!("Starting IF Archive Unboxing server on port {}", port);
+    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{}", port)).await.unwrap();
+    axum::serve(listener, app).await.unwrap();
 }
