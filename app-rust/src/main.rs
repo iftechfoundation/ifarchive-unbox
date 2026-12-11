@@ -14,9 +14,11 @@ https://github.com/iftechfoundation/ifarchive-unbox
 use reqwest::Client;
 
 mod archive_index;
+mod common;
 mod options;
 
 use archive_index::*;
+use common::*;
 use options::*;
 
 #[tokio::main]

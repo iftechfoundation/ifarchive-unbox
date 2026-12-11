@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 const OPTIONS_JSON_PATH: &str = "data/options.json";
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct UnboxerOptions {
     pub domain: String,
     #[serde(default)]
