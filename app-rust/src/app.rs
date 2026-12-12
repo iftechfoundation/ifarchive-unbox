@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Json, Response};
 use axum::Router;
 use axum::routing::{get, post};
 use handlebars::Handlebars;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
@@ -49,6 +49,7 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
 
 #[derive(Deserialize)]
 struct IndexOptions {
+    json: Option<String>,
     open: Option<String>,
     search: Option<String>,
     url: Option<String>,
@@ -111,8 +112,18 @@ async fn index(
     // Get details about this zip file from the cache (downloading it if needed)
     let details = match state.cache.get(hash).await {
         Ok(details) => details,
-        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {}", e))),
+        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:?}", e))),
     };
+
+    // TODO: Send and check the Last-Modified/If-Modified-Since headers 
+
+    // JSON
+    if query.json.is_some() {
+        return Ok(Json::from(JSONResults {
+            files: details.contents.clone(),
+            hash,
+        }).into_response());
+    }
 
     todo!()
 }
@@ -127,4 +138,10 @@ async fn recheck_index() {
 
 async fn status() {
     todo!()
+}
+
+#[derive(Serialize)]
+struct JSONResults {
+    files: Vec<String>,
+    hash: FileHash,
 }

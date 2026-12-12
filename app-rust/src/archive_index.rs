@@ -19,6 +19,7 @@ use ahash::{AHashMap, AHashSet};
 use reqwest::Client;
 use reqwest::header::ETAG;
 use serde::Deserialize;
+use serde_with::SerializeDisplay;
 use sha2::{Digest, Sha512};
 use tokio::fs;
 
@@ -28,7 +29,7 @@ const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
 const INDEX_XML_PATH: &str = "data/Master-Index.xml";
 
 /** A hash representing a single file from the IF Archive */
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SerializeDisplay)]
 pub struct FileHash(u64);
 
 impl From<&str> for FileHash {

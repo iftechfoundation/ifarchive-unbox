@@ -26,6 +26,8 @@ pub enum UnboxerError {
     PoisonError,
     #[error("reqwest error")]
     Reqwest(#[from] Arc<reqwest::Error>),
+    #[error("zip error")]
+    Zip(#[from] zip::result::ZipError),
 }
 
 impl From<std::io::Error> for UnboxerError {
@@ -61,11 +63,11 @@ pub async fn download_to_file(client: &Client, url: &str, dest: &str) -> Result<
 
 /** Is a file path for a supported zip format? */
 pub fn supported_zip_format(path: &str) -> bool {
-    let suffix = path[(path.len().saturating_sub(7))..].to_lowercase();
-    if suffix.ends_with(".tar.gz")
-    || suffix.ends_with(".tar.z")
-    || suffix.ends_with(".tgz")
-    || suffix.ends_with(".zip") {
+    let path = path.to_lowercase();
+    if path.ends_with(".tar.gz")
+    || path.ends_with(".tar.z")
+    || path.ends_with(".tgz")
+    || path.ends_with(".zip") {
         return true
     }
     false

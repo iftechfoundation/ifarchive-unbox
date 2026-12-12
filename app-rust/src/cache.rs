@@ -11,13 +11,17 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use std::error::Error;
 use std::num::NonZeroUsize;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
 use ahash::{AHashMap, RandomState};
 use clru::{CLruCache, CLruCacheConfig, WeightScale};
+use enum_dispatch::enum_dispatch;
 use futures::future::{BoxFuture, FutureExt, Shared};
 use reqwest::Client;
-use tokio::fs;
+use tokio::fs::{self, File};
+use zip::read::Config;
+use zip::unstable::read::ZipIterable;
 
 use super::*;
 
@@ -82,21 +86,133 @@ impl ZipCache {
         let path = format!("{}{}", CACHE_FOLDER, hash);
         download_to_file(&self.client, &url, &path).await?;
 
-        
+        // Create a ZipFileInner, which will handle processing the downloaded file
+        let zipfile = ZipFileInner::new(file_data, &path).await?;
 
-        todo!()
+        // Add this zipfile into the cache
+        let zipfile = Arc::new(zipfile);
+        let _ = self.cache.lock()?.put_with_weight(hash, zipfile.clone());
+
+        Ok(zipfile)
     }
 }
 
 pub struct ZipFileScale;
 impl WeightScale<FileHash, ZipFile> for ZipFileScale {
     fn weight(&self, _key: &FileHash, value: &ZipFile) -> usize {
-        value.length
+        value.length as usize
     }
 }
 
 pub type ZipFile = Arc<ZipFileInner>;
 
-pub struct ZipFileInner {
-    length: usize,
+#[enum_dispatch(ZipFileInner)]
+pub trait ZipFileData {
+    /** Fill in the contents (list of containing files) for this zip */
+    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError>;
+}
+
+#[enum_dispatch]
+pub enum ZipFileInner {
+    TarGz(ZipFileTarGz),
+    Zip(ZipFileZip),
+}
+pub struct ZipFileTarGz (ZipFileInnerData);
+pub struct ZipFileZip (ZipFileInnerData);
+
+#[derive(Debug, Default)]
+pub struct ZipFileInnerData {
+    pub contents: Vec<String>,
+    pub length: u64,
+    /** The path of this file in the file system (ie, the hash without file extension) */
+    path: String,
+}
+
+impl ZipFileInner {
+    async fn new(file_data: ArchiveIndexFileData, path: &str) -> Result<Self, UnboxerError> {
+        // Create a ZipFileInner
+        let mut zipfile = if file_data.path.to_lowercase().ends_with(".zip") {
+            ZipFileInner::Zip(ZipFileZip (ZipFileInnerData::default()))
+        }
+        else {
+            ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))
+        };
+        zipfile.path = path.to_string();
+
+        // Update the file's date
+        let file = File::open(path).await?;
+        file.set_modified(file_data.timestamp).await?;
+
+        // Set the file's length
+        zipfile.length = file.metadata().await?.len();
+
+        // Fill in the contents
+        zipfile.fill_contents(file).await?;
+        zipfile.contents.sort();
+
+        Ok(zipfile)
+    }
+}
+
+impl ZipFileData for ZipFileTarGz {
+    async fn fill_contents(&mut self, _file: File) -> Result<(), UnboxerError> {
+        todo!()
+    }
+}
+
+impl ZipFileData for ZipFileZip {
+    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError> {
+        let mut contents = Vec::new();
+        let mut archive = ZipIterable::try_new(file.into_std().await, Config::default())?;
+        for entry in archive.files()? {
+            let entry = entry?;
+            if let Some(path) = entry.enclosed_name() {
+                contents.push(path.into_string().expect("zip file had invalid unicode"));
+            }
+        }
+        self.contents = contents;
+        Ok(())
+    }
+}
+
+impl Deref for ZipFileInner {
+    type Target = ZipFileInnerData;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            ZipFileInner::TarGz(inner) => &inner.0,
+            ZipFileInner::Zip(inner) => &inner.0,
+        }
+    }
+}
+impl DerefMut for ZipFileInner {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            ZipFileInner::TarGz(inner) => &mut inner.0,
+            ZipFileInner::Zip(inner) => &mut inner.0,
+        }
+    }
+}
+
+impl Deref for ZipFileTarGz {
+    type Target = ZipFileInnerData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl DerefMut for ZipFileTarGz {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Deref for ZipFileZip {
+    type Target = ZipFileInnerData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl DerefMut for ZipFileZip {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
