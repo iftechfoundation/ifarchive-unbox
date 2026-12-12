@@ -13,12 +13,14 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 mod app;
 mod archive_index;
+mod cache;
 mod common;
 mod options;
 mod templates;
 
 use app::*;
 use archive_index::*;
+use cache::*;
 use common::*;
 use options::*;
 use templates::*;
@@ -29,9 +31,11 @@ async fn main() {
 
     let client = reqwest::Client::new();
 
-    let archive_index = ArchiveIndex::new(&options, &client).await.unwrap();
+    let archive_index = ArchiveIndex::new(&client, &options).await.unwrap();
 
-    let app = setup_router(&archive_index, &options);
+    let cache = ZipCache::new(&archive_index, &client, &options).await.unwrap();
+
+    let app = setup_router(&archive_index, &cache, &options);
 
     let port: u32 = std::env::var("PORT").map_or(8080, |port| port.parse().expect("PORT was not a number"));
     println!("Starting IF Archive Unboxing server on port {}", port);

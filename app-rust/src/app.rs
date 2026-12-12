@@ -24,13 +24,15 @@ use super::*;
 #[derive(Clone)]
 pub struct UnboxerAppState<'a> {
     archive_index: ArchiveIndexShared,
+    cache: ZipCacheShared,
     domain: String,
     templates: Arc<Handlebars<'a>>,
 }
 
-pub fn setup_router(archive_index: &ArchiveIndexShared, options: &UnboxerOptions) -> Router {
+pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, options: &UnboxerOptions) -> Router {
     let app = UnboxerAppState {
         archive_index: archive_index.clone(),
+        cache: cache.clone(),
         domain: options.domain.clone(),
         templates: Arc::new(setup_templates()),
     };
@@ -83,8 +85,8 @@ async fn index(
     // Handle symlinks
     let hash = {
         let index = state.archive_index.read().unwrap();
-        if let Some(dest) = index.symlinked_files.get(&file_path) {
-            file_path = dest.clone();
+        if let Some(dest) = index.symlinked_files.get(&file_path).cloned() {
+            file_path = dest;
         }
         else {
             for (src, dest) in &index.symlinked_dirs {
@@ -104,6 +106,12 @@ async fn index(
         }
 
         hash.clone()
+    };
+
+    // Get details about this zip file from the cache (downloading it if needed)
+    let details = match state.cache.get(hash).await {
+        Ok(details) => details,
+        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {}", e))),
     };
 
     todo!()

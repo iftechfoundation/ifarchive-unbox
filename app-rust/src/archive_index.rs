@@ -16,13 +16,11 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ahash::{AHashMap, AHashSet};
-use futures::StreamExt;
 use reqwest::Client;
 use reqwest::header::ETAG;
 use serde::Deserialize;
 use sha2::{Digest, Sha512};
-use tokio::fs::{self, File};
-use tokio::io::{AsyncWriteExt, BufWriter};
+use tokio::fs;
 
 use super::*;
 
@@ -70,7 +68,7 @@ pub struct ArchiveIndexFileData {
 }
 
 impl ArchiveIndex {
-    pub async fn new(options: &UnboxerOptions, client: &Client) -> Result<ArchiveIndexShared, Box<dyn Error>> {
+    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<ArchiveIndexShared, Box<dyn Error>> {
         let mut etag: String = String::new();
 
         // Check if we have a saved copy of the index, and if it's out of date
@@ -101,14 +99,7 @@ impl ArchiveIndex {
         let etag_changed = new_etag != self.etag;
         if etag_changed {
             println!("ArchiveIndex: Master-Index.xml has changed! Updating the index");
-            let file = File::create(INDEX_XML_PATH).await?;
-            let mut writer = BufWriter::new(file);
-            let response = self.client.get(&self.index_url).send().await?;
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                tokio::io::copy(&mut chunk?.as_ref(), &mut writer).await?;
-            }
-            writer.flush().await?;
+            download_to_file(&self.client, &self.index_url, INDEX_XML_PATH).await?;
 
             // Write the etag file too
             fs::write(INDEX_ETAG_PATH, new_etag).await?;

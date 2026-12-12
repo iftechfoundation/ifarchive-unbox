@@ -21,7 +21,23 @@ const OPTIONS_JSON_PATH: &str = "data/options.json";
 pub struct UnboxerOptions {
     pub domain: String,
     #[serde(default)]
+    pub cache: UnboxerOptionsCache,
+    #[serde(default)]
     pub index: UnboxerOptionsIndex,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct UnboxerOptionsCache {
+    pub max_size: usize,
+}
+
+impl Default for UnboxerOptionsCache {
+    fn default() -> Self {
+        UnboxerOptionsCache {
+            max_size: 1_000_000_000, // 1 GB
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
