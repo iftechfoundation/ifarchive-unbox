@@ -21,6 +21,7 @@ use futures::future::{BoxFuture, FutureExt, Shared};
 use reqwest::Client;
 use tokio::fs::{self, File};
 use zip::read::Config;
+use zip::unstable::format::flags::ZipFlags;
 use zip::unstable::read::ZipIterable;
 
 use super::*;
@@ -166,8 +167,11 @@ impl ZipFileData for ZipFileZip {
         let mut archive = ZipIterable::try_new(file.into_std().await, Config::default())?;
         for entry in archive.files()? {
             let entry = entry?;
-            if let Some(path) = entry.enclosed_name() {
-                contents.push(path.into_string().expect("zip file had invalid unicode"));
+            if entry.is_file() {
+                //println!("{}: has encoding flag: {}", entry.enclosed_name().unwrap().into_string().unwrap(), entry.flags().matching(ZipFlags::LanguageEncoding));
+                if let Some(path) = entry.enclosed_name() {
+                    contents.push(path.into_string().expect("zip file had invalid unicode"));
+                }
             }
         }
         self.contents = contents;

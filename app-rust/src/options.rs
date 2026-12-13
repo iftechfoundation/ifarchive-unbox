@@ -19,11 +19,13 @@ const OPTIONS_JSON_PATH: &str = "data/options.json";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct UnboxerOptions {
-    pub domain: String,
     #[serde(default)]
     pub cache: UnboxerOptionsCache,
+    pub domain: String,
     #[serde(default)]
     pub index: UnboxerOptionsIndex,
+    #[serde(default)]
+    pub subdomains: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

@@ -1,0 +1,15 @@
+{{#> wrapper}}
+    <div class="Description">
+        <h2>{{label}} <a href="https://ifarchive.org/if-archive/{{path}}">{{path}}</a></h2>
+        {{#if (len files)}}
+            <div class="ListBox">
+                <ul>{{#each files as |file|}}
+                        <li><a href="{{>url}}">{{file}}</a></li>
+                {{/each}}</ul>
+            </div>
+        {{else}}
+            <p>No matching files</p>
+        {{/if}}
+        {{#if all_link}}<p><a href="/?url=/if-archive/{{path}}">See all files</a></p>{{/if}}
+    </div>
+{{/wrapper}}

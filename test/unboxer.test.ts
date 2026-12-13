@@ -12,6 +12,7 @@ describe('Homepage and indexes', () => {
     test('/', async () => {
         await server.get('/')
         .expect(200)
+        .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /html/)
         .expect(/IF Archive Unboxing Service/)
@@ -42,6 +43,7 @@ describe('Zip resources', () => {
     test('filfre.zip/Filfre.html', async () => {
         await server.get('/0ia9p4q5q4/Filfre.html')
         .expect(200)
+        .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'text/html; charset=us-ascii')
         .expect(/Filfre: A Windows Interactive Fiction Interpreter/)
@@ -80,6 +82,7 @@ describe('Zip resources', () => {
     test('Nightfall.zip/Nightfall.gblorb', async () => {
         await server.get('/2jxm5epanu/Nightfall.gblorb')
         .expect(200)
+        .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'application/x-blorb;profile="glulx"')
     })

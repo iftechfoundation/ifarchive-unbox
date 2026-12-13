@@ -25,7 +25,7 @@ use super::*;
 pub struct UnboxerAppState<'a> {
     archive_index: ArchiveIndexShared,
     cache: ZipCacheShared,
-    domain: String,
+    options: UnboxerOptions,
     templates: Arc<Handlebars<'a>>,
 }
 
@@ -33,7 +33,7 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
     let app = UnboxerAppState {
         archive_index: archive_index.clone(),
         cache: cache.clone(),
-        domain: options.domain.clone(),
+        options: options.clone(),
         templates: Arc::new(setup_templates()),
     };
 
@@ -115,7 +115,11 @@ async fn index(
         Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:?}", e))),
     };
 
-    // TODO: Send and check the Last-Modified/If-Modified-Since headers 
+    // Open (redirect) to a specific file
+
+    // Send and check the Last-Modified/If-Modified-Since headers
+
+    // Search for files
 
     // JSON
     if query.json.is_some() {
@@ -125,7 +129,21 @@ async fn index(
         }).into_response());
     }
 
-    todo!()
+    // Look for one index.html file (or one .html file in general) to show with a Start button
+
+    // Show the list of files
+    return match state.templates.render("list", &ListResults {
+        domain: &state.options.domain,
+        files: details.contents.clone(),
+        hash,
+        label: "Contents of",
+        path: &file_path,
+        subdomains: state.options.subdomains,
+        ..Default::default()
+    }) {
+        Ok(html) => Ok(Html::from(html).into_response()),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {}", e))),
+    }
 }
 
 async fn extract_file() {
@@ -144,4 +162,15 @@ async fn status() {
 struct JSONResults {
     files: Vec<String>,
     hash: FileHash,
+}
+
+#[derive(Default, Serialize)]
+struct ListResults<'a> {
+    all_link: bool,
+    domain: &'a str,
+    files: Vec<String>,
+    hash: FileHash,
+    label: &'a str,
+    path: &'a str,
+    subdomains: bool,
 }
