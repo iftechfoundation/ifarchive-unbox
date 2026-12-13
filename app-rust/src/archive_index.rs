@@ -11,7 +11,6 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use std::borrow::Cow;
 use std::error::Error;
-use std::fmt::{self, Display, Formatter};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,33 +18,12 @@ use ahash::{AHashMap, AHashSet};
 use reqwest::Client;
 use reqwest::header::ETAG;
 use serde::Deserialize;
-use serde_with::SerializeDisplay;
-use sha2::{Digest, Sha512};
 use tokio::fs;
 
 use super::*;
 
 const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
 const INDEX_XML_PATH: &str = "data/Master-Index.xml";
-
-/** A hash representing a single file from the IF Archive */
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, SerializeDisplay)]
-pub struct FileHash(u64);
-
-impl From<&str> for FileHash {
-    fn from(path: &str) -> Self {
-        let hash = Sha512::digest(path);
-        let mut bytes = [0; 8];
-        bytes[2..].copy_from_slice(&hash.as_slice()[0..6]);
-        FileHash(u64::from_be_bytes(bytes))
-    }
-}
-
-impl Display for FileHash {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        write!(f, "{:0>10}", radix_fmt::radix_36(self.0))
-    }
-}
 
 pub type ArchiveIndexShared = Arc<RwLock<ArchiveIndex>>;
 
@@ -175,7 +153,7 @@ impl ArchiveIndex {
                         self.symlinked_dirs.push((file_path.to_string(), name[11..].to_string()));
                     },
                     Symlink::File {path} => {
-                        if supported_zip_format(file_path) {
+                        if SUPPORTED_ZIP_FORMATS.is_match(file_path) {
                             // Resolve the relative path
                             self.symlinked_files.insert(file_path.to_string(), path_clean::clean(format!("{}{}", file_path, path)).into_string().expect("path somehow had bad unicode"));
                         }
@@ -183,9 +161,9 @@ impl ArchiveIndex {
                 }
             }
             // Regular files
-            else if supported_zip_format(file_path) {
+            else if SUPPORTED_ZIP_FORMATS.is_match(file_path) {
                 // We use 48 bits of the sha512 hash of the path
-                let hash = FileHash::from(file_path);
+                let hash = FileHash::from_path(file_path);
                 self.hash_to_file.insert(hash, ArchiveIndexFileData {
                     path: file_path.to_string(),
                     timestamp: UNIX_EPOCH + Duration::from_secs(file.rawdate.expect("file has no rawdate")),

@@ -12,6 +12,8 @@ https://github.com/iftechfoundation/ifarchive-unbox
 use handlebars::Handlebars;
 use handlebars::handlebars_helper;
 
+use super::*;
+
 pub fn setup_templates<'a>() -> Handlebars<'a> {
     let mut handlebars = Handlebars::new();
     handlebars.set_strict_mode(true);
@@ -23,8 +25,4 @@ pub fn setup_templates<'a>() -> Handlebars<'a> {
     handlebars
 }
 
-handlebars_helper!(is_unsafe_filetype: |subdomains: bool, path: str| if subdomains {
-    path.ends_with("htm")
-    || path.ends_with("html")
-    || path.ends_with("svg")
-} else {false});
+handlebars_helper!(is_unsafe_filetype: |subdomains: bool, path: str| subdomains && UNSAFE_FILES.is_match(path));

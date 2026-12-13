@@ -10,6 +10,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 */
 
 use std::error::Error;
+use std::io::Read;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,7 @@ use enum_dispatch::enum_dispatch;
 use futures::future::{BoxFuture, FutureExt, Shared};
 use reqwest::Client;
 use tokio::fs::{self, File};
+use tokio::task;
 use zip::read::Config;
 use zip::unstable::format::flags::ZipFlags;
 use zip::unstable::read::ZipIterable;
@@ -80,6 +82,10 @@ impl ZipCache {
         shared.await
     }
 
+    pub fn len(&self) -> usize {
+        self.cache.lock().unwrap().len()
+    }
+
     async fn download(self: ZipCacheShared, hash: FileHash) -> Result<ZipFile, UnboxerError> {
         // Get data for this hash
         let file_data = self.archive_index.read()?.hash_to_file.get(&hash).unwrap().clone();
@@ -108,12 +114,6 @@ impl WeightScale<FileHash, ZipFile> for ZipFileScale {
 
 pub type ZipFile = Arc<ZipFileInner>;
 
-#[enum_dispatch(ZipFileInner)]
-pub trait ZipFileData {
-    /** Fill in the contents (list of containing files) for this zip */
-    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError>;
-}
-
 #[enum_dispatch]
 pub enum ZipFileInner {
     TarGz(ZipFileTarGz),
@@ -122,9 +122,17 @@ pub enum ZipFileInner {
 pub struct ZipFileTarGz (ZipFileInnerData);
 pub struct ZipFileZip (ZipFileInnerData);
 
+#[enum_dispatch(ZipFileInner)]
+pub trait ZipFileData {
+    /** Fill in the contents (list of containing files) for this zip */
+    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError>;
+    /** Extract a file from a zip, returning a Vec */
+    async fn get_file_vec(&self, name: String, max_length: usize) -> Result<Vec<u8>, UnboxerError>;
+}
+
 #[derive(Debug, Default)]
 pub struct ZipFileInnerData {
-    pub contents: Vec<String>,
+    pub contents: Arc<Vec<String>>,
     pub length: u64,
     /** The path of this file in the file system (ie, the hash without file extension) */
     path: String,
@@ -153,65 +161,97 @@ impl ZipFileInner {
 
         Ok(zipfile)
     }
+
+    /** Try to detect the encoding of a file from this zip */
+    pub async fn detect_text_encoding(&self, name: String) -> Result<String, UnboxerError> {
+        let data = self.get_file_vec(name, 1_000_000).await?;
+        let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
+        detector.feed(&data, true);
+        let encoding = detector.guess(None, Utf8Detection::Deny);
+        Ok(encoding.name().to_string())
+    }
 }
 
 impl ZipFileData for ZipFileTarGz {
     async fn fill_contents(&mut self, _file: File) -> Result<(), UnboxerError> {
         todo!()
     }
+
+    async fn get_file_vec(&self, _name: String, _max_length: usize) -> Result<Vec<u8>, UnboxerError> {
+        todo!()
+    }
 }
 
 impl ZipFileData for ZipFileZip {
     async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError> {
-        let mut contents = Vec::new();
-        let mut raw_contents: Vec<u8> = Vec::new();
-        let mut archive = ZipIterable::try_new(file.into_std().await, Config::default())?;
-        for entry in archive.files()? {
-            let entry = entry?;
-            if entry.is_file() {
-                // Add UTF8 names directly to the contents list
-                if entry.flags().matching(ZipFlags::LanguageEncoding) {
-                    if let Some(path) = entry.enclosed_name() {
-                        contents.push(path.into_string().expect("zip file had invalid unicode"));
-                    }
-                }
-                // Otherwise store the names and try to detect their encoding together
-                else {
-                    raw_contents.extend(entry.name_raw());
-                    raw_contents.extend("\n".as_bytes())
-                }
-            }
-        }
-        // Now try to guess the encoding
-        if !raw_contents.is_empty() {
-            let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
-            let non_ascii = detector.feed(raw_contents.as_slice(), true);
-            let encoding = non_ascii.then(|| detector.guess(None, Utf8Detection::Deny));
-            // Go through the files again
+        let file = file.into_std().await;
+        let mut contents = task::spawn_blocking(move || -> Result<Vec<String>, UnboxerError> {
+            let mut contents = Vec::new();
+            let mut raw_contents: Vec<u8> = Vec::new();
+            let mut archive = ZipIterable::try_new(file, Config::default())?;
             for entry in archive.files()? {
                 let entry = entry?;
                 if entry.is_file() {
-                    // This time we want non-UTF8 files
-                    if !entry.flags().matching(ZipFlags::LanguageEncoding) {
-                        match encoding {
-                            // Decode using encoding_rs
-                            Some(encoding) => {
-                                contents.push(encoding.decode(entry.name_raw()).0.to_string());
-                            },
-                            // Or just send the original if it was ASCII only
-                            None => {
-                                if let Some(path) = entry.enclosed_name() {
-                                    contents.push(path.into_string().expect("zip file had invalid unicode"));
+                    // Add UTF8 names directly to the contents list
+                    if entry.flags().matching(ZipFlags::LanguageEncoding) {
+                        if let Some(path) = entry.enclosed_name() {
+                            contents.push(path.into_string().expect("zip file had invalid unicode"));
+                        }
+                    }
+                    // Otherwise store the names and try to detect their encoding together
+                    else {
+                        raw_contents.extend(entry.name_raw());
+                        raw_contents.extend("\n".as_bytes())
+                    }
+                }
+            }
+            // Now try to guess the encoding
+            if !raw_contents.is_empty() {
+                let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
+                let non_ascii = detector.feed(raw_contents.as_slice(), true);
+                let encoding = non_ascii.then(|| detector.guess(None, Utf8Detection::Deny));
+                // Go through the files again
+                for entry in archive.files()? {
+                    let entry = entry?;
+                    if entry.is_file() {
+                        // This time we want non-UTF8 files
+                        if !entry.flags().matching(ZipFlags::LanguageEncoding) {
+                            match encoding {
+                                // Decode using encoding_rs
+                                Some(encoding) => {
+                                    contents.push(encoding.decode(entry.name_raw()).0.to_string());
+                                },
+                                // Or just send the original if it was ASCII only
+                                None => {
+                                    if let Some(path) = entry.enclosed_name() {
+                                        contents.push(path.into_string().expect("zip file had invalid unicode"));
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
+            Ok(contents)
+        }).await??;
         contents.sort();
-        self.contents = contents;
+        self.contents = Arc::new(contents);
         Ok(())
+    }
+
+    async fn get_file_vec(&self, name: String, max_length: usize) -> Result<Vec<u8>, UnboxerError> {
+        let file = File::open(&self.path).await?.into_std().await;
+        task::spawn_blocking(move || {
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let mut file = archive.by_name(&name)?;
+            let vec: Vec<u8> = std::iter::repeat(0).take(max_length).collect();
+            let mut buf = vec.into_boxed_slice();
+            let read = file.read(&mut buf)?;
+            let mut vec = Vec::from(buf);
+            vec.truncate(read);
+            vec.shrink_to_fit();
+            Ok(vec)
+        }).await?
     }
 }
 
