@@ -15,6 +15,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
 use ahash::{AHashMap, RandomState};
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use clru::{CLruCache, CLruCacheConfig, WeightScale};
 use enum_dispatch::enum_dispatch;
 use futures::future::{BoxFuture, FutureExt, Shared};
@@ -149,7 +150,6 @@ impl ZipFileInner {
 
         // Fill in the contents
         zipfile.fill_contents(file).await?;
-        zipfile.contents.sort();
 
         Ok(zipfile)
     }
@@ -164,16 +164,52 @@ impl ZipFileData for ZipFileTarGz {
 impl ZipFileData for ZipFileZip {
     async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError> {
         let mut contents = Vec::new();
+        let mut raw_contents: Vec<u8> = Vec::new();
         let mut archive = ZipIterable::try_new(file.into_std().await, Config::default())?;
         for entry in archive.files()? {
             let entry = entry?;
             if entry.is_file() {
-                //println!("{}: has encoding flag: {}", entry.enclosed_name().unwrap().into_string().unwrap(), entry.flags().matching(ZipFlags::LanguageEncoding));
-                if let Some(path) = entry.enclosed_name() {
-                    contents.push(path.into_string().expect("zip file had invalid unicode"));
+                // Add UTF8 names directly to the contents list
+                if entry.flags().matching(ZipFlags::LanguageEncoding) {
+                    if let Some(path) = entry.enclosed_name() {
+                        contents.push(path.into_string().expect("zip file had invalid unicode"));
+                    }
+                }
+                // Otherwise store the names and try to detect their encoding together
+                else {
+                    raw_contents.extend(entry.name_raw());
+                    raw_contents.extend("\n".as_bytes())
                 }
             }
         }
+        // Now try to guess the encoding
+        if !raw_contents.is_empty() {
+            let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
+            let non_ascii = detector.feed(raw_contents.as_slice(), true);
+            let encoding = non_ascii.then(|| detector.guess(None, Utf8Detection::Deny));
+            // Go through the files again
+            for entry in archive.files()? {
+                let entry = entry?;
+                if entry.is_file() {
+                    // This time we want non-UTF8 files
+                    if !entry.flags().matching(ZipFlags::LanguageEncoding) {
+                        match encoding {
+                            // Decode using encoding_rs
+                            Some(encoding) => {
+                                contents.push(encoding.decode(entry.name_raw()).0.to_string());
+                            },
+                            // Or just send the original if it was ASCII only
+                            None => {
+                                if let Some(path) = entry.enclosed_name() {
+                                    contents.push(path.into_string().expect("zip file had invalid unicode"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        contents.sort();
         self.contents = contents;
         Ok(())
     }
