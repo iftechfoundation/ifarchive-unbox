@@ -126,13 +126,6 @@ pub static META_CHARSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<m
 /** Is a file path for a supported zip format? */
 pub static SUPPORTED_ZIP_FORMATS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(tar\.gz|tgz|tar\.z|zip)$").unwrap());
 
-/** List of types where we need to do additional work to get the character set headers right. */
-pub static TYPES_TO_DETECT_BETTER: LazyLock<Vec<&str>> = LazyLock::new(|| vec![
-    "application/octet-stream",
-    "text/html",
-    "text/plain",
-]);
-
 /** Regex: what file types must be handled by a subdomain?
     (HTML and SVG can have scripting, so they must be isolated. Media files can be on the main domain so that the CDN can cache them.) */
 pub static UNSAFE_FILES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(html?|svg)$").unwrap());

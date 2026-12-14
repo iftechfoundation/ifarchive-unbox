@@ -23,6 +23,7 @@ use file_type::FileType;
 use handlebars::Handlebars;
 use http::uri::Authority;
 use serde::{Deserialize, Serialize};
+use tower_http::compression::CompressionLayer;
 use unicase::UniCase;
 
 use super::*;
@@ -51,7 +52,8 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
         .route("/", post(recheck_index))
         .route("/{hash}/{*path}", get(extract_file))
         .route("/status", get(status))
-        .with_state(app);
+        .with_state(app)
+        .layer(CompressionLayer::new());
 
     router
 }
@@ -72,7 +74,7 @@ async fn index(
     let Some(url) = query.url else {
         return match state.templates.render("index", &()) {
             Ok(html) => Ok(Html::from(html).into_response()),
-            Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {}", e))),
+            Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e))),
         }
     };
 
@@ -121,7 +123,7 @@ async fn index(
     // Get details about this zip file from the cache (downloading it if needed)
     let details = match state.cache.get(hash).await {
         Ok(details) => details,
-        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:?}", e))),
+        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e))),
     };
 
     // Open (redirect) to a specific file
@@ -132,8 +134,10 @@ async fn index(
 
     // JSON
     if query.json.is_some() {
+        let mut files: Vec<String> = details.contents.keys().cloned().collect();
+        files.sort();
         return Ok(Json::from(JSONResults {
-            files: details.contents.clone(),
+            files,
             hash,
         }).into_response());
     }
@@ -141,9 +145,11 @@ async fn index(
     // Look for one index.html file (or one .html file in general) to show with a Start button
 
     // Show the list of files
+    let mut files: Vec<String> = details.contents.keys().cloned().collect();
+    files.sort();
     return match state.templates.render("list", &ListResults {
         domain: &state.options.domain,
-        files: details.contents.clone(),
+        files,
         hash,
         label: "Contents of",
         path: &file_path,
@@ -151,13 +157,13 @@ async fn index(
         ..Default::default()
     }) {
         Ok(html) => Ok(Html::from(html).into_response()),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {}", e))),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e))),
     }
 }
 
 #[derive(Serialize)]
 struct JSONResults {
-    files: Arc<Vec<String>>,
+    files: Vec<String>,
     hash: FileHash,
 }
 
@@ -165,7 +171,7 @@ struct JSONResults {
 struct ListResults<'a> {
     all_link: bool,
     domain: &'a str,
-    files: Arc<Vec<String>>,
+    files: Vec<String>,
     hash: FileHash,
     label: &'a str,
     path: &'a str,
@@ -207,18 +213,21 @@ async fn extract_file(
     // Check the requested file is in the zip
     let details = match state.cache.get(hash).await {
         Ok(details) => details,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:?}", e)).into_response(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
     };
-    if !details.contents.contains(&path) {
-        // Support HTML files designed on case-insensitive file systems by looking for files with the same name ignoring case
-        let requested_path = UniCase::new(&path);
-        for file in details.contents.iter() {
-            if UniCase::new(file) == requested_path {
-                return Redirect::temporary(&format!("/{}/{}", hash, file)).into_response();
+    let raw_name = match details.contents.get(&path) {
+        Some(raw_name) => raw_name.clone(),
+        None => {
+            // Support HTML files designed on case-insensitive file systems by looking for files with the same name ignoring case
+            let requested_path = UniCase::new(&path);
+            for file in details.contents.keys() {
+                if UniCase::new(file) == requested_path {
+                    return Redirect::temporary(&format!("/{}/{}", hash, file)).into_response();
+                }
             }
-        }
-        return (StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response();
-    }
+            return (StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response();
+        },
+    };
 
     // If we have normalised file paths, restore the original path
 
@@ -238,13 +247,11 @@ async fn extract_file(
 
             // Safe file on non-subdomain
             if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
-                println!("redirecting safe file //{}/{}/{}", &state.options.domain, hash, path);
                 return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", &state.options.domain, hash, path, file_data.timestamp.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())).into_response();
             }
 
             // Unsafe file on main domain
             if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
-                println!("redirecting unsafe file //{}.{}/{}/{}", hash, &state.options.domain, hash, path);
                 return Redirect::temporary(&format!("//{}.{}/{}/{}", hash, &state.options.domain, hash, path)).into_response();
             }
         }
@@ -255,7 +262,7 @@ async fn extract_file(
     // Send and check the Last-Modified/If-Modified-Since headers
 
     // Type detection
-    async fn identify_mime_type(details: &ZipFile, path: &str) -> Result<(String, Option<String>), UnboxerError> {
+    async fn identify_mime_type(details: &ZipFile, path: &str, raw_name: Box<[u8]>) -> Result<(String, Option<String>), UnboxerError> {
         let path_as_path = std::path::Path::new(&path);
         let ext = path_as_path.extension().or_else(|| path_as_path.file_name()).unwrap().to_str().unwrap();
 
@@ -271,14 +278,9 @@ async fn extract_file(
             String::from("application/octet-stream")
         };
 
-        // For certain types, try to get a more accurate file type and encoding
-        if !TYPES_TO_DETECT_BETTER.contains(&mime.as_str()) {
-            return Ok((mime, None));
-        }
-
         // For HTML, check for a <meta charset>
         if mime == "text/html" {
-            let header = details.get_file_vec(path.to_string(), 1024).await?;
+            let header = details.get_file_vec(path.to_string(), raw_name, 1024).await?;
             if let Ok(header_text) = std::str::from_utf8(&header) {
                 if let Some(captures) = META_CHARSET.captures(header_text) {
                     return Ok((mime, Some(captures.get(1).unwrap().as_str().to_string())));
@@ -287,21 +289,24 @@ async fn extract_file(
             return Ok((mime, None));
         }
 
+        if mime != "application/octet-stream" {
+            return Ok((mime, None));
+        }
+
         // Try the file_type library
-        let header = details.get_file_vec(path.to_string(), 2048).await?;
+        let header = details.get_file_vec(path.to_string(), raw_name, 2048).await?;
         let file_type = FileType::from_bytes(header);
         return Ok((file_type.media_types()[0].to_string(), None));
     }
 
-    let (mut mime, mut charset) = match identify_mime_type(&details, &path).await {
+    let (mut mime, mut charset) = match identify_mime_type(&details, &path, raw_name.clone()).await {
         Ok(mime) => mime,
-        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {}", err)).into_response(),
+        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {:#?}", err)).into_response(),
     };
-    println!("detected mime type {} {:?}", mime, charset);
 
     // For text types try to find an encoding
     if charset.is_none() && mime.starts_with("text/") {
-        match details.detect_text_encoding(path.to_string()).await {
+        match details.detect_text_encoding(path.clone(), raw_name.clone()).await {
             Ok(cs) => charset = Some(cs),
             Err(_) => {},
         };
@@ -314,10 +319,28 @@ async fn extract_file(
     // Consult the list to see if we need to set a Cache-control: no-transform header
 
     // Pipe the unzipped file to body
-
-    return path.into_response();
-
-    todo!()
+    // For small zips we'll extract the file directly
+    if details.length < 500_000 {
+        let body = match details.get_file_all(path.clone(), raw_name).await {
+            Ok(body) => body,
+            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", mime)
+            .body(Body::from(body)).unwrap();
+    }
+    // Or else stream the output
+    else {
+        let stream = match details.get_file_stream(path.clone(), raw_name).await {
+            Ok(stream) => stream,
+            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", mime)
+            .body(Body::from_stream(stream)).unwrap();
+    }
 }
 
 async fn recheck_index() {
