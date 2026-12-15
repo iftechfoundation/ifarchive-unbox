@@ -215,7 +215,7 @@ async fn extract_file(
         Ok(details) => details,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
     };
-    let raw_name = match details.contents.get(&path) {
+    let file_id = match details.contents.get(&path) {
         Some(raw_name) => raw_name.clone(),
         None => {
             // Support HTML files designed on case-insensitive file systems by looking for files with the same name ignoring case
@@ -262,7 +262,7 @@ async fn extract_file(
     // Send and check the Last-Modified/If-Modified-Since headers
 
     // Type detection
-    async fn identify_mime_type(details: &ZipFile, path: &str, raw_name: Box<[u8]>) -> Result<(String, Option<String>), UnboxerError> {
+    async fn identify_mime_type(details: &ZipFile, path: &str, id: usize) -> Result<(String, Option<String>), UnboxerError> {
         let path_as_path = std::path::Path::new(&path);
         let ext = path_as_path.extension().or_else(|| path_as_path.file_name()).unwrap().to_str().unwrap();
 
@@ -280,7 +280,7 @@ async fn extract_file(
 
         // For HTML, check for a <meta charset>
         if mime == "text/html" {
-            let header = details.get_file_vec(path.to_string(), raw_name, 1024).await?;
+            let header = details.get_file_vec(String::new(), id, 1024).await?;
             if let Ok(header_text) = std::str::from_utf8(&header) {
                 if let Some(captures) = META_CHARSET.captures(header_text) {
                     return Ok((mime, Some(captures.get(1).unwrap().as_str().to_string())));
@@ -294,19 +294,19 @@ async fn extract_file(
         }
 
         // Try the file_type library
-        let header = details.get_file_vec(path.to_string(), raw_name, 2048).await?;
+        let header = details.get_file_vec(String::new(), id, 2048).await?;
         let file_type = FileType::from_bytes(header);
         return Ok((file_type.media_types()[0].to_string(), None));
     }
 
-    let (mut mime, mut charset) = match identify_mime_type(&details, &path, raw_name.clone()).await {
+    let (mut mime, mut charset) = match identify_mime_type(&details, &path, file_id.clone()).await {
         Ok(mime) => mime,
         Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {:#?}", err)).into_response(),
     };
 
     // For text types try to find an encoding
     if charset.is_none() && mime.starts_with("text/") {
-        match details.detect_text_encoding(path.clone(), raw_name.clone()).await {
+        match details.detect_text_encoding(path.clone(), file_id.clone()).await {
             Ok(cs) => charset = Some(cs),
             Err(_) => {},
         };
@@ -321,7 +321,7 @@ async fn extract_file(
     // Pipe the unzipped file to body
     // For small zips we'll extract the file directly
     if details.length < 500_000 {
-        let body = match details.get_file_all(path.clone(), raw_name).await {
+        let body = match details.get_file_all(path.clone(), file_id).await {
             Ok(body) => body,
             Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
         };
@@ -332,7 +332,7 @@ async fn extract_file(
     }
     // Or else stream the output
     else {
-        let stream = match details.get_file_stream(path.clone(), raw_name).await {
+        let stream = match details.get_file_stream(path.clone(), file_id).await {
             Ok(stream) => stream,
             Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
         };
