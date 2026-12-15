@@ -109,7 +109,7 @@ impl ZipCache {
 
     async fn download(self: ZipCacheShared, hash: FileHash) -> Result<ZipFile, UnboxerError> {
         // Get data for this hash
-        let file_data = self.archive_index.read()?.hash_to_file.get(&hash).unwrap().clone();
+        let file_data = self.archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
         let url = format!("{}{}", ARCHIVE_URL, file_data.path);
         let path = format!("{}{}", CACHE_FOLDER, hash);
@@ -193,12 +193,12 @@ impl ZipFileInner {
     }
 
     /** Try to detect the encoding of a file from this zip */
-    pub async fn detect_text_encoding(&self, id: usize) -> Result<String, UnboxerError> {
-        let data = self.get_file_vec(id, 1_000_000).await?;
+    pub async fn detect_text_encoding(&self, id: usize) -> Result<(Vec<u8>, String), UnboxerError> {
+        let data = self.get_file_all(id).await?;
         let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
         detector.feed(&data, true);
         let encoding = detector.guess(None, Utf8Detection::Deny);
-        Ok(encoding.name().to_string())
+        Ok((data, encoding.name().to_string()))
     }
 }
 

@@ -15,9 +15,9 @@ use std::time::SystemTime;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
+use axum::{Form, Router};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::{Html, IntoResponse, Json, Redirect, Response};
-use axum::Router;
 use axum::routing::{get, post};
 use camino::{Utf8Path, Utf8PathBuf};
 use file_type::FileType;
@@ -107,7 +107,7 @@ async fn index(
 
     // Handle symlinks
     let hash = {
-        let index = state.archive_index.read().unwrap();
+        let index = state.archive_index.read().await;
         if let Some(dest) = index.symlinked_files.get(&file_path).cloned() {
             file_path = dest;
         }
@@ -299,7 +299,7 @@ async fn extract_file(
 ) -> impl IntoResponse {
     // Check we have a valid hash
     let file_data = {
-        let index = state.archive_index.read().unwrap();
+        let index = state.archive_index.read().await;
 
         let Some(file_data) = index.hash_to_file.get(&hash) else {
             return (StatusCode::NOT_FOUND, format!("Unknown file hash: {}", hash)).into_response();
@@ -415,9 +415,13 @@ async fn extract_file(
     };
 
     // For text types try to find an encoding
+    let mut data: Option<Vec<u8>> = None;
     if charset.is_none() && mime.starts_with("text/") {
         match details.detect_text_encoding(file_id.clone()).await {
-            Ok(cs) => charset = Some(cs),
+            Ok((dt, cs)) => {
+                data = Some(dt);
+                charset = Some(cs);
+            }
             Err(_) => {},
         };
     }
@@ -430,16 +434,12 @@ async fn extract_file(
     // TODO
 
     // Pipe the unzipped file to body
-    // For small zips we'll extract the file directly
-    if details.length < 500_000 {
-        let body = match details.get_file_all(file_id).await {
-            Ok(body) => body,
-            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
-        };
+    // We already have the whole body for text files
+    if let Some(data) = data {
         return Response::builder()
             .status(StatusCode::OK)
             .header("Content-Type", mime)
-            .body(Body::from(body)).unwrap();
+            .body(Body::from(data)).unwrap();
     }
     // Or else stream the output
     else {
@@ -454,8 +454,37 @@ async fn extract_file(
     }
 }
 
-async fn recheck_index() {
-    todo!()
+#[derive(Deserialize)]
+struct RecheckQuery {
+    recheck_index: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RecheckForm {
+    key: Option<String>,
+}
+
+async fn recheck_index(
+    Query(query): Query<RecheckQuery>,
+    State(state): State<UnboxerAppState<'_>>,
+    Form(form): Form<RecheckForm>,
+) -> impl IntoResponse {
+    if query.recheck_index.is_none() || form.key.is_none() {
+        return (StatusCode::BAD_REQUEST, "Invalid request").into_response();
+    }
+    let key = state.options.index.recheck_key;
+    if key.is_some() {
+        if key != form.key {
+            return (StatusCode::UNAUTHORIZED, "Secret key does not match").into_response();
+        }
+    }
+    else {
+        return (StatusCode::UNAUTHORIZED, "Rechecking is disabled").into_response();
+    }
+    match state.archive_index.write().await.check_for_updates(false).await {
+        Ok(updated) => (StatusCode::OK, if updated {"Index updated"} else {"Index unchanged"}).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Error updating index {:#?}", err)).into_response(),
+    }
 }
 
 async fn status(
@@ -466,8 +495,8 @@ async fn status(
         [(header::CACHE_CONTROL, "private, no-cache, no-store")],
         Json::from(StatusResults {
             cache_entries: state.cache.len(),
-            index_files: state.archive_index.read().unwrap().hash_to_file.len(),
+            index_files: state.archive_index.read().await.hash_to_file.len(),
             status: "ok".into(),
-        }).into_response()
+        })
     )
 }

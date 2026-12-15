@@ -11,14 +11,15 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use std::borrow::Cow;
 use std::error::Error;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ahash::{AHashMap, AHashSet};
 use reqwest::Client;
 use reqwest::header::ETAG;
 use serde::Deserialize;
-use tokio::fs;
+use tokio::{fs, task, time};
+use tokio::sync::RwLock;
 
 use super::*;
 
@@ -64,11 +65,26 @@ impl ArchiveIndex {
 
         index.check_for_updates(true).await?;
 
-        Ok(Arc::new(RwLock::new(index)))
+        // Set up a timer to check the index periodically
+        let shared = Arc::new(RwLock::new(index));
+        {
+            let shared = shared.clone();
+            let recheck_period = options.index.recheck_period;
+            let mut interval = time::interval(Duration::from_mins(recheck_period));
+            interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+            task::spawn(async move {
+                loop {
+                    interval.tick().await;
+                    let _ = shared.write().await.check_for_updates(false).await;
+                }
+            });
+        }
+
+        Ok(shared)
     }
 
     /** Check if the IF Archive's Master-Index.xml has been updated */
-    async fn check_for_updates(&mut self, force_parse: bool) -> Result<(), Box<dyn Error>> {
+    pub async fn check_for_updates(&mut self, force_parse: bool) -> Result<bool, Box<dyn Error>> {
         // Make a HEAD request to Master-Index.xml
         let response = self.client.head(&self.index_url).send().await?;
         let new_etag = response.headers().get(ETAG).expect("ArchiveIndex: Master-Index.xml had no ETAG header")
@@ -87,9 +103,10 @@ impl ArchiveIndex {
         // Update the index
         if etag_changed || force_parse {
             self.parse_xml().await?;
+            return Ok(true);
         }
 
-        Ok(())
+        Ok(false)
     }
 
     /** Parse Master-Index.xml to extract the information we need from it */

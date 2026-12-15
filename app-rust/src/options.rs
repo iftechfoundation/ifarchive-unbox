@@ -48,13 +48,15 @@ impl Default for UnboxerOptionsCache {
 #[serde(default)]
 pub struct UnboxerOptionsIndex {
     pub index_url: String,
-    pub recheck_period: u32,
+    pub recheck_key: Option<String>,
+    pub recheck_period: u64,
 }
 
 impl Default for UnboxerOptionsIndex {
     fn default() -> Self {
         UnboxerOptionsIndex {
             index_url: String::from("https://ifarchive.org/indexes/Master-Index.xml"),
+            recheck_key: None,
             recheck_period: 5,
         }
     }
