@@ -10,10 +10,13 @@ repository = "https://github.com/iftechfoundation/ifarchive-unbox"
 
 [dependencies]
 ahash = "0.8.17"
+async-compression = { version = "0.4.54", features = ["gzip", "tokio"] }
+async-tar = { version = "0.7.0", default-features = false, features = ["runtime-tokio"] }
 axum = { version = "0.8.9", features = ["macros"] }
 camino = "1.2.6"
 chardetng = "1.0.0"
 clru = "0.6.3"
+compcol = { version = "0.8.3", default-features = false, features = ["lzw", "tokio"] }
 encoding_rs = "0.8.44"
 enum_dispatch = "0.3.13"
 file_type = "0.9.0"
@@ -34,6 +37,7 @@ sha2 = "0.11.3"
 thiserror = "2.0.21"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1.19"
+tokio-util = { version = "0.7.20", features = ["io"] }
 tower-http = { version = "0.7.1", features = ["compression-full"] }
 unicase = "2.10.0"
 zip = "=9.9.0"
