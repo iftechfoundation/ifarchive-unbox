@@ -19,9 +19,11 @@ use axum::http::{header, Request, StatusCode};
 use axum::response::{Html, IntoResponse, Json, Redirect, Response};
 use axum::Router;
 use axum::routing::{get, post};
+use camino::{Utf8Path, Utf8PathBuf};
 use file_type::FileType;
 use handlebars::Handlebars;
 use http::uri::Authority;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tower_http::compression::CompressionLayer;
 use unicase::UniCase;
@@ -69,30 +71,31 @@ struct IndexOptions {
 async fn index(
     Query(query): Query<IndexOptions>,
     State(state): State<UnboxerAppState<'_>>,
-) -> Result<Response, (StatusCode, String)> {
+) -> impl IntoResponse {
     // No URL - show the index page
     let Some(url) = query.url else {
-        return match state.templates.render("index", &()) {
+        return (match state.templates.render("index", &()) {
             Ok(html) => Ok(Html::from(html).into_response()),
             Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e))),
-        }
+        }).into_response();
     };
 
     // Normalise URLs
     let url = percent_encoding::percent_decode_str(&url).decode_utf8_lossy();
     if !VALID_ORIGINS.is_match(&url) {
-        return Err((StatusCode::BAD_REQUEST, "Sorry, we don't support files from outside the IF Archive".to_string()));
+        return (StatusCode::BAD_REQUEST, "Sorry, we don't support files from outside the IF Archive".to_string()).into_response();
     }
 
     // Remove the "http://domain/" part
     let mut file_path = VALID_ORIGINS.replace(&url, "").into_owned();
 
     if !file_path.starts_with("if-archive/") {
-        return Err((StatusCode::FORBIDDEN, "Sorry, we don't support files outside the if-archive tree".to_string()));
+        return (StatusCode::FORBIDDEN, "Sorry, we don't support files outside the if-archive tree".to_string()).into_response();
     }
 
     // Remove "if-archive/" and hash the path
     file_path = file_path[11..].to_string();
+    let file_pathbuf = Utf8PathBuf::from(&file_path);
 
     // Handle symlinks
     let hash = {
@@ -110,11 +113,11 @@ async fn index(
         }
 
         let Some(hash) = index.path_to_hash.get(&file_path) else {
-            return Err((StatusCode::NOT_FOUND, format!("Unknown file: {}", url)));
+            return (StatusCode::NOT_FOUND, format!("Unknown file: {}", url)).into_response();
         };
 
         if index.blocked_files.contains(hash) {
-            return Err((StatusCode::FORBIDDEN, format!("Cannot handle file: {}", url)));
+            return (StatusCode::FORBIDDEN, format!("Cannot handle file: {}", url)).into_response();
         }
 
         hash.clone()
@@ -123,41 +126,134 @@ async fn index(
     // Get details about this zip file from the cache (downloading it if needed)
     let details = match state.cache.get(hash).await {
         Ok(details) => details,
-        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e))),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
     };
+    let mut files: Vec<String> = details.contents.keys().cloned().collect();
+    files.sort();
 
     // Open (redirect) to a specific file
+    if let Some(mut open) = query.open {
+        // Check for the exact file path
+        if files.contains(&open) {
+            return Redirect::permanent(&format!("/{}/{}", hash, open)).into_response();
+        }
+        // Look for a file case insensitively, possibly in a subfolder
+        let open_regex = match Regex::new(&format!(r"(?i)(^|/){}$", regex::escape(&open))) {
+            Ok(regex) => regex,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid search term").into_response(),
+        };
+        let results: Vec<&String> = files.iter().filter(|file| open_regex.is_match(file)).collect();
+        if results.len() == 1 {
+            return Redirect::permanent(&format!("/{}/{}", hash, results[0])).into_response();
+        }
+        if results.len() > 0 {
+            return (StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response();
+        }
+        // No matching file, but if enabled we can look for another file of the same type
+        if state.options.open_file_of_same_type {
+            // Support trying to open ".html"
+            if open.starts_with(".") {
+                open.insert(0, 'a');
+            }
+            if let Some(extension) = Utf8Path::new(&open).extension() {
+                let same_type_regexp = match Regex::new(&format!(r"(?i)\.{}$", regex::escape(&extension))) {
+                    Ok(regex) => regex,
+                    Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid search term").into_response(),
+                };
+                let results: Vec<&String> = files.iter().filter(|file| same_type_regexp.is_match(file)).collect();
+                if results.len() == 1 {
+                    return Redirect::permanent(&format!("/{}/{}", hash, results[0])).into_response();
+                }
+            }
+        }
+        return (StatusCode::NOT_FOUND, "No matching file").into_response();
+    }
 
     // Send and check the Last-Modified/If-Modified-Since headers
+    // TODO
 
     // Search for files
+    let base_filename = file_pathbuf.file_name().unwrap();
+    if let Some(search) = query.search {
+        let search_regex = match Regex::new(&format!(r"(?i){}", regex::escape(&search))) {
+            Ok(regex) => regex,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid search term").into_response(),
+        };
+        let results: Vec<String> = files.into_iter().filter(|file| search_regex.is_match(file)).collect();
+        if query.json.is_some() {
+            return Json::from(JSONResults {
+                files: results,
+                hash,
+            }).into_response();
+        }
+        else {
+            return match state.templates.render("list", &ListResults {
+                all_link: true,
+                canonical: Some(format!("//{}/?url=/if-archive/{}", &state.options.domain, file_path)),
+                domain: &state.options.domain,
+                files: results,
+                hash,
+                label: &format!("Files matching {} in", search),
+                path: &file_path,
+                subdomains: state.options.subdomains,
+                title: Some(base_filename.to_string()),
+                ..Default::default()
+            }) {
+                Ok(html) => Html::from(html).into_response(),
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
+            }
+        }
+    }
 
     // JSON
     if query.json.is_some() {
-        let mut files: Vec<String> = details.contents.keys().cloned().collect();
-        files.sort();
-        return Ok(Json::from(JSONResults {
+        return Json::from(JSONResults {
             files,
             hash,
-        }).into_response());
+        }).into_response();
     }
 
     // Look for one index.html file (or one .html file in general) to show with a Start button
+    let html_files: Vec<&String> = files.iter().filter(|file| HTML_FILE.is_match(file)).collect();
+    let start_html = match html_files.len() {
+        0 => None,
+        1 => Some(html_files[0].clone()),
+        _ => {
+            // Look for index.html in root position
+            if files.contains(&String::from("index.html")) {
+                Some(String::from("index.html"))
+            }
+            else if files.contains(&String::from("index.htm")) {
+                Some(String::from("index.htm"))
+            }
+            else {
+                // Or else an index.html file in any subfolder
+                let index_files: Vec<&String> = files.iter().filter(|file| INDEX_HTML_FILE.is_match(file)).collect();
+                if index_files.len() == 1{
+                    Some(index_files[0].clone())
+                }
+                else {
+                    None
+                }
+            }
+        },
+    };
 
     // Show the list of files
-    let mut files: Vec<String> = details.contents.keys().cloned().collect();
-    files.sort();
     return match state.templates.render("list", &ListResults {
+        canonical: Some(format!("//{}/?url=/if-archive/{}", &state.options.domain, file_path)),
         domain: &state.options.domain,
         files,
         hash,
         label: "Contents of",
         path: &file_path,
+        start_html,
         subdomains: state.options.subdomains,
+        title: Some(base_filename.to_string()),
         ..Default::default()
     }) {
-        Ok(html) => Ok(Html::from(html).into_response()),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e))),
+        Ok(html) => Html::from(html).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
     }
 }
 
@@ -170,12 +266,15 @@ struct JSONResults {
 #[derive(Default, Serialize)]
 struct ListResults<'a> {
     all_link: bool,
+    canonical: Option<String>,
     domain: &'a str,
     files: Vec<String>,
     hash: FileHash,
     label: &'a str,
     path: &'a str,
+    start_html: Option<String>,
     subdomains: bool,
+    title: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -230,6 +329,7 @@ async fn extract_file(
     };
 
     // If we have normalised file paths, restore the original path
+    // TODO
 
     // Redirect domain if required
     if state.options.subdomains {
@@ -258,13 +358,15 @@ async fn extract_file(
     }
 
     // lastmod caching
+    // TODO
 
     // Send and check the Last-Modified/If-Modified-Since headers
+    // TODO
 
     // Type detection
     async fn identify_mime_type(details: &ZipFile, path: &str, id: usize) -> Result<(String, Option<String>), UnboxerError> {
-        let path_as_path = std::path::Path::new(&path);
-        let ext = path_as_path.extension().or_else(|| path_as_path.file_name()).unwrap().to_str().unwrap();
+        let path_as_path = Utf8Path::new(&path);
+        let ext = path_as_path.extension().or_else(|| path_as_path.file_name()).unwrap();
 
         // We define some file types for common extensions
         let mime = if let Some(found) = COMMON_FILE_TYPES.get(&ext) {
@@ -317,6 +419,7 @@ async fn extract_file(
 
     // Cloudflare compresses only a small list of MIME types, and they don't include any of our storyfile formats
     // Consult the list to see if we need to set a Cache-control: no-transform header
+    // TODO
 
     // Pipe the unzipped file to body
     // For small zips we'll extract the file directly

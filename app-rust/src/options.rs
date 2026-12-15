@@ -26,6 +26,8 @@ pub struct UnboxerOptions {
     pub index: UnboxerOptionsIndex,
     #[serde(default)]
     pub subdomains: bool,
+    #[serde(default)]
+    pub open_file_of_same_type: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
