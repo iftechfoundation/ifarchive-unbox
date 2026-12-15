@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use axum::response::{Html, IntoResponse, Json, Redirect, Response};
 use axum::Router;
 use axum::routing::{get, post};
@@ -25,7 +25,8 @@ use handlebars::Handlebars;
 use http::uri::Authority;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use tower_http::compression::CompressionLayer;
+use tower::ServiceBuilder;
+use tower_http::{compression, cors};
 use unicase::UniCase;
 
 use super::*;
@@ -55,7 +56,14 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
         .route("/{hash}/{*path}", get(extract_file))
         .route("/status", get(status))
         .with_state(app)
-        .layer(CompressionLayer::new());
+        .layer(
+            ServiceBuilder::new()
+                .layer(cors::CorsLayer::new()
+                    .allow_methods([Method::GET, Method::POST])
+                    .allow_origin(cors::Any)
+                )
+                .layer(compression::CompressionLayer::new()),
+        );
 
     router
 }

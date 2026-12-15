@@ -121,6 +121,7 @@ impl ZipCache {
         // Add this zipfile into the cache
         let zipfile = Arc::new(zipfile);
         let _ = self.cache.lock()?.put_with_weight(hash, zipfile.clone());
+        self.pending_downloads.lock()?.remove(&hash);
 
         Ok(zipfile)
     }
@@ -198,6 +199,12 @@ impl ZipFileInner {
         detector.feed(&data, true);
         let encoding = detector.guess(None, Utf8Detection::Deny);
         Ok(encoding.name().to_string())
+    }
+}
+
+impl Drop for ZipFileInnerData {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
