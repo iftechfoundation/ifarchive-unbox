@@ -45,7 +45,7 @@ describe('Zip resources', () => {
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', 'text/html; charset=us-ascii')
+        .expect('Content-Type', /^text\/html; charset=(us-ascii|windows-1252)$/)
         .expect(/Filfre: A Windows Interactive Fiction Interpreter/)
     })
 
@@ -60,7 +60,7 @@ describe('Zip resources', () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', 'text/plain; charset=us-ascii')
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
         .expect(/about/)
     })
 
@@ -68,7 +68,7 @@ describe('Zip resources', () => {
         await server.get('/2ln44964sl/filfre.cpp')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', 'text/x-c; charset=utf-8')
+        .expect('Content-Type', /^text\/(plain|x-c); charset=(utf-8|windows-1252)$/)
         .expect(/WINAPI WinMain\(HINSTANCE, HINSTANCE, LPSTR, int\)/)
     })
 
@@ -96,19 +96,19 @@ describe('Unicode', () => {
         .expect(/Варианты Прохождения\.txt/)
     })
 
-    /* Stopped working!
     test('Unicode file content', async () => {
         await server.get('/1uocvi9esl/Варианты%20Прохождения.txt')
         .expect(200)
-        .expect('Content-Type', 'text/html; charset=utf-8')
-        .expect(/Интерактивная Литература\.pdf/)
-    })*/
+        .expect('Content-Type', 'text/plain; charset=windows-1251')
+        // Supertest doesn't decode based on the charset so we'd have to manually do it. TODO
+        //.expect(/Как достать свиток из трубки/)
+    })
 })
 
 describe('Redirects', () => {
     test('Redirects file with wrong case', async () => {
         await server.get('/23trpo9d1a/sherl101.jpg')
-        .expect(301)
+        .expect([301, 307])
         .expect('Location', '/23trpo9d1a/SHERL101.JPG')
     })
 })

@@ -10,7 +10,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 */
 
 use core::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
 use axum::body::Body;
@@ -30,6 +30,15 @@ use tower_http::{compression, cors};
 use unicase::UniCase;
 
 use super::*;
+
+/** A HTML file */
+pub static HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.html?$").unwrap());
+
+/** An index.html file */
+pub static INDEX_HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)index\.html?$").unwrap());
+
+/** A HTML file's `<meta charset` */
+pub static META_CHARSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<meta\s+charset=['"]?([\w-]+)['"]?\s*\/?>"#).unwrap());
 
 #[derive(Clone)]
 pub struct UnboxerAppState<'a> {
@@ -360,7 +369,7 @@ async fn extract_file(
 
             // Unsafe file on main domain
             if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
-                return Redirect::temporary(&format!("//{}.{}/{}/{}", hash, &state.options.domain, hash, path)).into_response();
+                return Redirect::permanent(&format!("//{}.{}/{}/{}", hash, &state.options.domain, hash, path)).into_response();
             }
         }
     }

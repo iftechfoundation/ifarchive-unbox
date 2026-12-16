@@ -12,7 +12,7 @@ export function setup(optionsfile = 'options') {
 
 function docker_up(optionsfile: string) {
     execSync(`cp ${optionsfile}.json ../data/options.json`)
-    execSync('docker compose -f ../docker-compose.yml up --build -d --quiet-build --wait')
+    execSync('docker compose -f ../docker-compose.yml up -d --quiet-build --wait')
 }
 
 function docker_down() {

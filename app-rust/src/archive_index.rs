@@ -93,6 +93,7 @@ impl ArchiveIndex {
         // Download Master-Index.xml if it has changed
         let etag_changed = new_etag != self.etag;
         if etag_changed {
+            self.etag = new_etag.to_string();
             println!("ArchiveIndex: Master-Index.xml has changed! Updating the index");
             download_to_file(&self.client, &self.index_url, INDEX_XML_PATH).await?;
 

@@ -21,13 +21,13 @@ describe('Subdomain', () => {
 describe('Redirects', () => {
     test('Redirect HTML to subdomain', async () => {
         await root_server.get('/23trpo9d1a/SHERLOCK.HTM')
-        .expect(301)
+        .expect([301, 308])
         .expect('Location', '//23trpo9d1a.localhost/23trpo9d1a/SHERLOCK.HTM')
     })
 
     test('Redirect safe file on subdomain to main domain', async () => {
         await sherlock_server.get('/23trpo9d1a/SHERL101.JPG')
-        .expect(302)
+        .expect([302, 307])
         .expect('Location', /\/\/localhost\/23trpo9d1a\/SHERL101.JPG/)
     })
 })

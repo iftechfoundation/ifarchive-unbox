@@ -39,6 +39,6 @@ async fn main() {
 
     let port: u32 = std::env::var("PORT").map_or(8080, |port| port.parse().expect("PORT was not a number"));
     println!("Starting IF Archive Unboxing server on port {}", port);
-    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{}", port)).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }

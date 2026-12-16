@@ -120,15 +120,6 @@ pub static COMMON_FILE_TYPES: LazyLock<AHashMap<&str, &str>> = LazyLock::new(|| 
     ("z8", "application/x-zmachine"),
 ]));
 
-/** A HTML file */
-pub static HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.html?$").unwrap());
-
-/** An index.html file */
-pub static INDEX_HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)index\.html?$").unwrap());
-
-/** A HTML file's `<meta charset` */
-pub static META_CHARSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<meta\s+charset=['"]?([\w-]+)['"]?\s*\/?>"#).unwrap());
-
 /** Is a file path for a supported zip format? */
 pub static SUPPORTED_ZIP_FORMATS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(tar\.gz|tgz|tar\.z|zip)$").unwrap());
 

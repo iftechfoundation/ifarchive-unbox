@@ -1,6 +1,6 @@
 services:
   app:
-    build: ./app
+    build: ./app-rust
     environment:
       DATA_DIR: /home/data
     healthcheck:
@@ -12,6 +12,7 @@ services:
     logging:
       driver: local
     restart: always
+    user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./data:/home/data
 

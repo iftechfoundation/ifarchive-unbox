@@ -59,14 +59,14 @@ pub struct ZipCache {
     archive_index: ArchiveIndexShared,
     client: Client,
 
-    pub cache: Mutex<CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>>,
-    pub pending_downloads: Mutex<AHashMap<FileHash, Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>>>,
+    cache: Mutex<CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>>,
+    pending_downloads: Mutex<AHashMap<FileHash, Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>>>,
 }
 
 impl ZipCache {
     pub async fn new(archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions) -> Result<ZipCacheShared, Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
-        fs::remove_dir_all(CACHE_FOLDER).await?;
+        let _ = fs::remove_dir_all(CACHE_FOLDER).await;
         fs::create_dir(CACHE_FOLDER).await?;
 
         let cache = Self {
