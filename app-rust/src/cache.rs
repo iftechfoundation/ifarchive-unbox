@@ -10,6 +10,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 */
 
 use std::error::Error;
+use std::fs::File as StdFile;
 use std::io::Read;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
@@ -23,14 +24,13 @@ use axum::body::Body;
 use camino::Utf8Path;
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use clru::{CLruCache, CLruCacheConfig, WeightScale};
-use compcol::{Algorithm, lzw};
-use compcol::tokio_io::DecoderReader;
 use enum_dispatch::enum_dispatch;
 use futures::future::{BoxFuture, FutureExt, Shared};
 use futures::StreamExt;
 use reqwest::Client;
 use tokio::fs::{self, File};
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::task;
 use tokio_stream::wrappers::ReceiverStream;
@@ -147,7 +147,7 @@ pub struct ZipFileZip (ZipFileInnerData);
 #[enum_dispatch(ZipFileInner)]
 pub trait ZipFileData {
     /** Fill in the contents (list of containing files) for this zip */
-    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError>;
+    async fn fill_contents(&mut self) -> Result<(), UnboxerError>;
     /** Extract a file from a zip, returning a Vec */
     async fn get_file_all(&self, id: usize) -> Result<Vec<u8>, UnboxerError>;
     /** Extract a file from a zip into a streaming Body */
@@ -187,7 +187,7 @@ impl ZipFileInner {
         zipfile.length = file.metadata().await?.len();
 
         // Fill in the contents
-        zipfile.fill_contents(file).await?;
+        zipfile.fill_contents().await?;
 
         Ok(zipfile)
     }
@@ -211,13 +211,20 @@ impl Drop for ZipFileInnerData {
 impl ZipFileTarGz {
     /** We handle two compression formats; they're mostly the same except for the decoder, so use a helper function */
     async fn find_file(&self, id: usize) -> Result<Entry<Archive<Pin<Box<dyn AsyncRead + Send>>>>, UnboxerError> {
-        let file = File::open(&self.path).await?;
-        let buf = BufReader::new(file);
+        // We'll decompress .gz files with async-compression
         let decoder: Pin<Box<dyn AsyncRead + Send>> = if let ArchiveType::GZip = self.archive_type {
+            let file = File::open(&self.path).await?;
+            let buf = BufReader::new(file);
             Box::pin(GzipDecoder::new(buf))
         }
+        // And .Z files with gzip in a subprocess
         else {
-            Box::pin(DecoderReader::new(buf, lzw::Lzw::decoder()))
+            let mut child = Command::new("gzip")
+                .args(&["-cd", &self.path])
+                .stdout(std::process::Stdio::piped())
+                .spawn()?;
+            let reader = BufReader::new(child.stdout.take().unwrap());
+            Box::pin(reader)
         };
         let tar = Archive::new(decoder);
         let mut entries = tar.entries()?;
@@ -232,14 +239,20 @@ impl ZipFileTarGz {
 }
 
 impl ZipFileData for ZipFileTarGz {
-    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError> {
+    async fn fill_contents(&mut self) -> Result<(), UnboxerError> {
         let mut contents = AHashMap::new();
-        let buf = BufReader::new(file);
         let decoder: Pin<Box<dyn AsyncRead + Send>> = if let ArchiveType::GZip = self.archive_type {
+            let file = File::open(&self.path).await?;
+            let buf = BufReader::new(file);
             Box::pin(GzipDecoder::new(buf))
         }
         else {
-            Box::pin(DecoderReader::new(buf, lzw::Lzw::decoder()))
+            let mut child = Command::new("gzip")
+                .args(&["-cd", &self.path])
+                .stdout(std::process::Stdio::piped())
+                .spawn()?;
+            let reader = BufReader::new(child.stdout.take().unwrap());
+            Box::pin(reader)
         };
         let tar = Archive::new(decoder);
         let mut entries = tar.entries()?;
@@ -277,8 +290,8 @@ impl ZipFileData for ZipFileTarGz {
 }
 
 impl ZipFileData for ZipFileZip {
-    async fn fill_contents(&mut self, file: File) -> Result<(), UnboxerError> {
-        let file = file.into_std().await;
+    async fn fill_contents(&mut self) -> Result<(), UnboxerError> {
+        let file = StdFile::open(&self.path).unwrap();
         let contents = task::spawn_blocking(move || -> Result<AHashMap<String, usize>, UnboxerError> {
             let mut contents = AHashMap::new();
             let mut raw_contents: Vec<u8> = Vec::new();
@@ -333,7 +346,7 @@ impl ZipFileData for ZipFileZip {
     }
 
     async fn get_file_all(&self, id: usize) -> Result<Vec<u8>, UnboxerError> {
-        let file = File::open(&self.path).await?.into_std().await;
+        let file = StdFile::open(&self.path).unwrap();
         task::spawn_blocking(move || {
             let mut archive = zip::ZipArchive::new(file).unwrap();
             let mut file = archive.by_index(id)?;
@@ -344,7 +357,7 @@ impl ZipFileData for ZipFileZip {
     }
 
     async fn get_file_body_stream(&self, id: usize) -> Result<Body, UnboxerError> {
-        let file = File::open(&self.path).await?.into_std().await;
+        let file = StdFile::open(&self.path).unwrap();
         let (tx, rx) = mpsc::channel::<Result<Vec<u8>, UnboxerError>>(32);
         task::spawn_blocking(move || {
             let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -378,7 +391,7 @@ impl ZipFileData for ZipFileZip {
     }
 
     async fn get_file_vec(&self, id: usize, max_length: usize) -> Result<Vec<u8>, UnboxerError> {
-        let file = File::open(&self.path).await?.into_std().await;
+        let file = StdFile::open(&self.path).unwrap();
         task::spawn_blocking(move || {
             let mut archive = zip::ZipArchive::new(file).unwrap();
             let mut file = archive.by_index(id)?;

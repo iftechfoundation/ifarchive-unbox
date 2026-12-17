@@ -389,15 +389,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "compcol"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbbf6bd3532a52d89b1247fce23780714c161dbd6adbaca6760517e1d61bafc"
-dependencies = [
- "tokio",
-]
-
-[[package]]
 name = "compression-codecs"
 version = "0.4.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1202,7 +1193,6 @@ dependencies = [
  "camino",
  "chardetng",
  "clru",
- "compcol",
  "encoding_rs",
  "enum_dispatch",
  "file_type",
