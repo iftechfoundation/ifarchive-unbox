@@ -83,7 +83,7 @@ impl FromStr for FileHash {
 
 impl Display for FileHash {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        write!(f, "{:0>10}", radix_fmt::radix_36(self.0))
+        write!(f, "{:0>10}", radix_fmt::radix_36(self.0).to_string())
     }
 }
 

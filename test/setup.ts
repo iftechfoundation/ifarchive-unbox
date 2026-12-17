@@ -1,17 +1,18 @@
-import {execSync} from 'node:child_process'
+import fs from 'fs'
+import {execSync} from 'child_process'
 import {afterAll, beforeAll} from 'vitest'
 
-export function setup(optionsfile = 'options') {
+export function setup(options: any) {
     beforeAll(() => {
-        docker_up(optionsfile)
+        docker_up(options)
     })
     afterAll(() => {
         docker_down()
     })
 }
 
-function docker_up(optionsfile: string) {
-    execSync(`cp ${optionsfile}.json ../data/options.json`)
+function docker_up(options: any) {
+    fs.writeFileSync('../data/options.json', JSON.stringify(options))
     execSync('docker compose -f ../docker-compose.yml up -d --wait', { stdio: 'inherit' })
 }
 

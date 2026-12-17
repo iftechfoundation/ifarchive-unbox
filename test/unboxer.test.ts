@@ -3,10 +3,14 @@ import {describe, test} from 'vitest'
 
 import {setup} from './setup.ts'
 
-setup()
+setup({
+    domain: 'localhost',
+    open_file_of_same_type: true,
+    subdomains: true,
+})
 
-const server_path = 'http://localhost:80'
-const server = request(server_path)
+const server = request('http://localhost:80')
+const sherlock_server = request('http://23trpo9d1a.localhost:80')
 
 const filfre_html_last_modified = new Date('2013-01-24Z11:07:52').toUTCString()
 const filfre_html_last_modified_stale = new Date('2013-01-20Z').toUTCString()
@@ -21,7 +25,7 @@ describe('Homepage and indexes', () => {
         .expect(/IF Archive Unboxing Service/)
     })
 
-    test('filfre.zip', async () => {
+    test('.zip (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
         .expect('Content-Type', /html/)
@@ -29,7 +33,21 @@ describe('Homepage and indexes', () => {
         .expect(/filfre\.exe/)
     })
 
-    test('filfre.zip JSON', async () => {
+    test('.tar.gz (fizmo-0.6.1.tar.gz)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/fizmo-0\.6\.1\/src\/fizmo\/fizmo.c/)
+    })
+
+    test('.tar.Z (sciibin-3.1.tar.Z)', async () => {
+        await server.get('/?url=/if-archive/download-tools/unix/sciibin-3.1.tar.Z')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/sciibin\.c/)
+    })
+
+    test('JSON (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json')
         .expect(200)
         .expect('Content-Type', /json/)
@@ -43,53 +61,122 @@ describe('Homepage and indexes', () => {
     })
 })
 
+describe('Search and open', () => {
+    test('Index has open button for HTML file (filfre.zip)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/<button class="Button StartButton" type="submit">Open Filfre.html<\/button>/)
+    })
+
+    test('Search .zip (filfre.zip)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode')
+        .expect(200)
+        .expect(/Files matching unicode in/)
+        .expect(/unicode1\.dat/)
+        .expect(/See all files/)
+    })
+
+    test('Search .zip JSON (filfre.zip)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode&json')
+        .expect(200)
+        .expect('Content-Type', /json/)
+        .expect({
+            "files": ["unicode1.dat", "unicode2.dat", "unicode3.dat", "unicode4.dat"],
+            "hash": "0ia9p4q5q4",
+        })
+    })
+
+    test('Open exact file name (filfre.zip/helpers.ini)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=helpers.ini')
+        .expect([301, 308])
+        .expect('Location', '/0ia9p4q5q4/helpers.ini')
+    })
+
+    test('Open case insensitive file name (filfre.zip/helpers.ini)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=HELPERS.ini')
+        .expect([301, 308])
+        .expect('Location', '/0ia9p4q5q4/helpers.ini')
+    })
+
+    test('Open file of same type (filfre.zip/Filfre.html)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=index.html')
+        .expect([301, 308])
+        .expect('Location', '/0ia9p4q5q4/Filfre.html')
+    })
+
+    test('Open non-existent file (filfre.zip/README)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=README')
+        .expect(404)
+    })
+})
+
 describe('Zip resources', () => {
-    test('filfre.zip/Filfre.html', async () => {
-        await server.get('/0ia9p4q5q4/Filfre.html')
+    test('.zip text file (filfre.zip/helpers.ini)', async () => {
+        await server.get('/0ia9p4q5q4/helpers.ini')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /^text\/html; charset=(us-ascii|windows-1252)$/)
-        .expect('Last-Modified', filfre_html_last_modified)
-        .expect(/Filfre: A Windows Interactive Fiction Interpreter/)
-    })
-
-    test('filfre.zip/filfre.exe', async () => {
-        await server.get('/0ia9p4q5q4/filfre.exe')
-        .expect(200)
-        .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /application\//)
-    })
-
-    test('filfre.zip/helpers.ini', async () => {
-        await server.get('/0ia9p4q5q4/helpers.ini')
-        .expect(200)
-        .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
+        .expect('Last-Modified', filfre_html_last_modified)
         .expect(/about/)
     })
 
-    test('filfre_src.zip/filfre.cpp', async () => {
-        await server.get('/2ln44964sl/filfre.cpp')
+    test('.tar.gz text file (fizmo-0.6.1.tar.gz/fizmo-0.6.1/README.txt)', async () => {
+        await server.get('/07cf36hsc8/fizmo-0.6.1/README.txt')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /^text\/(plain|x-c); charset=(utf-8|windows-1252)$/)
-        .expect(/WINAPI WinMain\(HINSTANCE, HINSTANCE, LPSTR, int\)/)
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
+        .expect(/Fizmo is a Z-Machine interpreter \("Fizmo Interprets Z-Machine Opcodes"\)/)
     })
 
-    test('Nightfall.zip/Nightfall Map.pdf', async () => {
+    test('.tar.Z text file (sciibin-3.1.tar.Z/README)', async () => {
+        await server.get('/0ec66tdek2/README')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
+        .expect(/sciibin  - view and extract from binscii files/)
+    })
+
+    test('.zip binary file (filfre.zip/filfre.exe)', async () => {
+        await server.get('/0ia9p4q5q4/filfre.exe')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', /^application\//)
+    })
+
+    test('.zip PDF file (Nightfall.zip/Nightfall Map.pdf)', async () => {
         await server.get('/2jxm5epanu/Nightfall%20Map.pdf')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'application/pdf')
     })
 
-    test('Nightfall.zip/Nightfall.gblorb', async () => {
+    test('.zip IF storyfile (Nightfall.zip/Nightfall.gblorb)', async () => {
         await server.get('/2jxm5epanu/Nightfall.gblorb')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'application/x-blorb;profile="glulx"')
+    })
+
+    test('.zip audio (EscapeFromClusterZeta.zip/gorgocomehome.mp3)', async () => {
+        await server.get('/2rffvaiqp8/gorgocomehome.mp3')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'audio/mpeg')
+    })
+
+    test('.zip image (EscapeFromClusterZeta.zip/images/captain.png)', async () => {
+        await server.get('/2rffvaiqp8/images/captain.png')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', 'image/png')
+    })
+
+    test('non existent (filfre.zip/README)', async () => {
+        await server.get('/0ia9p4q5q4/README')
+        .expect(404)
     })
 })
 
@@ -106,14 +193,14 @@ describe('Last-Modified/If-Modified-Since', () => {
         .expect(200)
     })
 
-    test('filfre.zip/Filfre.html current', async () => {
-        await server.get('/0ia9p4q5q4/Filfre.html')
+    test('filfre.zip/helpers.ini current', async () => {
+        await server.get('/0ia9p4q5q4/helpers.ini')
         .set('If-Modified-Since', filfre_html_last_modified)
         .expect(304)
     })
 
-    test('filfre.zip/Filfre.html stale', async () => {
-        await server.get('/0ia9p4q5q4/Filfre.html')
+    test('filfre.zip/helpers.ini stale', async () => {
+        await server.get('/0ia9p4q5q4/helpers.ini')
         .set('If-Modified-Since', filfre_html_last_modified_stale)
         .expect(200)
     })
@@ -136,10 +223,30 @@ describe('Unicode', () => {
     })
 })
 
-describe('Redirects', () => {
+describe('Subdomains and redirects', () => {
     test('Redirects file with wrong case', async () => {
         await server.get('/23trpo9d1a/sherl101.jpg')
         .expect([301, 307])
         .expect('Location', '/23trpo9d1a/SHERL101.JPG')
+    })
+
+    test('Redirect HTML to subdomain', async () => {
+        await server.get('/23trpo9d1a/SHERLOCK.HTM')
+        .expect([301, 308])
+        .expect('Location', '//23trpo9d1a.localhost/23trpo9d1a/SHERLOCK.HTM')
+    })
+
+    test('HTML file on subdomain (Sherlock.zip/SHERLOCK.HTM)', async () => {
+        await sherlock_server.get('/23trpo9d1a/SHERLOCK.HTM')
+        .expect(200)
+        .expect('Content-Encoding', /gzip/)
+        .expect('Content-Type', /text\/html/)
+        .expect(/Sherlock by Melbourne House/)
+    })
+
+    test('Redirect safe file on subdomain to main domain', async () => {
+        await sherlock_server.get('/23trpo9d1a/SHERL101.JPG')
+        .expect([302, 307])
+        .expect('Location', /^\/\/localhost\/23trpo9d1a\/SHERL101.JPG/)
     })
 })
