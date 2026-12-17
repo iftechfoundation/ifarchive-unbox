@@ -289,10 +289,8 @@ impl ZipFileData for ZipFileZip {
                 let entry = entry?;
                 if entry.is_file() {
                     // Add UTF8 names directly to the contents list
-                    if entry.flags().matching(ZipFlags::LanguageEncoding) {
-                        if let Some(path) = entry.enclosed_name() {
-                            contents.insert(path.into_string().expect("zip file had invalid unicode"), file_index(entry.name_raw()));
-                        }
+                    if entry.flags().matching(ZipFlags::LanguageEncoding) && let Some(path) = entry.enclosed_name() {
+                        contents.insert(path.into_string().expect("zip file had invalid unicode"), file_index(entry.name_raw()));
                     }
                     // Otherwise store the names and try to detect their encoding together
                     else {

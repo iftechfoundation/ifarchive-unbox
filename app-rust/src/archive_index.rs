@@ -36,13 +36,14 @@ pub struct ArchiveIndex {
 
     pub blocked_files: AHashSet<FileHash>,
     pub hash_to_file: AHashMap<FileHash, ArchiveIndexFileData>,
-    pub path_to_hash: AHashMap<String, FileHash>,
+    pub path_to_hash: AHashMap<String, ArchiveIndexFileData>,
     pub symlinked_dirs: Vec<(String, String)>,
     pub symlinked_files: AHashMap<String, String>,
 }
 
 #[derive(Clone)]
 pub struct ArchiveIndexFileData {
+    pub hash: FileHash,
     pub path: String,
     pub timestamp: SystemTime,
 }
@@ -182,18 +183,21 @@ impl ArchiveIndex {
             else if SUPPORTED_ZIP_FORMATS.is_match(file_path) {
                 // We use 48 bits of the sha512 hash of the path
                 let hash = FileHash::from_path(file_path);
-                self.hash_to_file.insert(hash, ArchiveIndexFileData {
+                let file_data = ArchiveIndexFileData {
+                    hash,
                     path: file_path.to_string(),
                     timestamp: UNIX_EPOCH + Duration::from_secs(file.rawdate.expect("file has no rawdate")),
-                });
-                self.path_to_hash.insert(file_path.to_string(), hash);
+                };
+                self.hash_to_file.insert(hash, file_data.clone());
+                self.path_to_hash.insert(file_path.to_string(), file_data);
 
                 if let Some(metadata) = file.metadata {
                     for item in metadata.item {
-                        if item.key == "unbox-block" && let Some(value) = item.value.get(0) {
-                            if value == "true" {
+                        if item.key == "unbox-block"
+                            && let Some(value) = item.value.get(0)
+                            && value == "true"
+                        {
                                 self.blocked_files.insert(hash);
-                            }
                         }
                     }
                 }

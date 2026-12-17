@@ -88,6 +88,7 @@ struct IndexOptions {
 async fn index(
     Query(query): Query<IndexOptions>,
     State(state): State<UnboxerAppState<'_>>,
+    request: Request<Body>,
 ) -> impl IntoResponse {
     // No URL - show the index page
     let Some(url) = query.url else {
@@ -115,7 +116,7 @@ async fn index(
     let file_pathbuf = Utf8PathBuf::from(&file_path);
 
     // Handle symlinks
-    let hash = {
+    let file_data = {
         let index = state.archive_index.read().await;
         if let Some(dest) = index.symlinked_files.get(&file_path).cloned() {
             file_path = dest;
@@ -129,19 +130,19 @@ async fn index(
             }
         }
 
-        let Some(hash) = index.path_to_hash.get(&file_path) else {
+        let Some(file_data) = index.path_to_hash.get(&file_path) else {
             return (StatusCode::NOT_FOUND, format!("Unknown file: {}", url)).into_response();
         };
 
-        if index.blocked_files.contains(hash) {
+        if index.blocked_files.contains(&file_data.hash) {
             return (StatusCode::FORBIDDEN, format!("Cannot handle file: {}", url)).into_response();
         }
 
-        hash.clone()
+        file_data.clone()
     };
 
     // Get details about this zip file from the cache (downloading it if needed)
-    let details = match state.cache.get(hash).await {
+    let details = match state.cache.get(file_data.hash).await {
         Ok(details) => details,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
     };
@@ -152,7 +153,7 @@ async fn index(
     if let Some(mut open) = query.open {
         // Check for the exact file path
         if files.contains(&open) {
-            return Redirect::permanent(&format!("/{}/{}", hash, open)).into_response();
+            return Redirect::permanent(&format!("/{}/{}", file_data.hash, open)).into_response();
         }
         // Look for a file case insensitively, possibly in a subfolder
         let open_regex = match Regex::new(&format!(r"(?i)(^|/){}$", regex::escape(&open))) {
@@ -161,7 +162,7 @@ async fn index(
         };
         let results: Vec<&String> = files.iter().filter(|file| open_regex.is_match(file)).collect();
         if results.len() == 1 {
-            return Redirect::permanent(&format!("/{}/{}", hash, results[0])).into_response();
+            return Redirect::permanent(&format!("/{}/{}", file_data.hash, results[0])).into_response();
         }
         if results.len() > 0 {
             return (StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response();
@@ -179,7 +180,7 @@ async fn index(
                 };
                 let results: Vec<&String> = files.iter().filter(|file| same_type_regexp.is_match(file)).collect();
                 if results.len() == 1 {
-                    return Redirect::permanent(&format!("/{}/{}", hash, results[0])).into_response();
+                    return Redirect::permanent(&format!("/{}/{}", file_data.hash, results[0])).into_response();
                 }
             }
         }
@@ -187,7 +188,16 @@ async fn index(
     }
 
     // Send and check the Last-Modified/If-Modified-Since headers
-    // TODO
+    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
+        && let Ok(request_date) = request_date.to_str()
+        && let Ok(date) = httpdate::parse_http_date(request_date)
+        && date == file_data.timestamp
+    {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
 
     // Search for files
     let base_filename = file_pathbuf.file_name().unwrap();
@@ -198,10 +208,13 @@ async fn index(
         };
         let results: Vec<String> = files.into_iter().filter(|file| search_regex.is_match(file)).collect();
         if query.json.is_some() {
-            return Json::from(JSONResults {
-                files: results,
-                hash,
-            }).into_response();
+            return (
+                response.body(()).unwrap(),
+                Json::from(JSONResults {
+                    files: results,
+                    hash: file_data.hash,
+                })
+            ).into_response();
         }
         else {
             return match state.templates.render("list", &ListResults {
@@ -209,14 +222,14 @@ async fn index(
                 canonical: Some(format!("//{}/?url=/if-archive/{}", &state.options.domain, file_path)),
                 domain: &state.options.domain,
                 files: results,
-                hash,
+                hash: file_data.hash,
                 label: &format!("Files matching {} in", search),
                 path: &file_path,
                 subdomains: state.options.subdomains,
                 title: Some(base_filename.to_string()),
                 ..Default::default()
             }) {
-                Ok(html) => Html::from(html).into_response(),
+                Ok(html) => (response.body(()).unwrap(), Html::from(html)).into_response(),
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
             }
         }
@@ -224,10 +237,13 @@ async fn index(
 
     // JSON
     if query.json.is_some() {
-        return Json::from(JSONResults {
-            files,
-            hash,
-        }).into_response();
+        return (
+            response.body(()).unwrap(),
+            Json::from(JSONResults {
+                files,
+                hash: file_data.hash,
+            })
+        ).into_response();
     }
 
     // Look for one index.html file (or one .html file in general) to show with a Start button
@@ -261,7 +277,7 @@ async fn index(
         canonical: Some(format!("//{}/?url=/if-archive/{}", &state.options.domain, file_path)),
         domain: &state.options.domain,
         files,
-        hash,
+        hash: file_data.hash,
         label: "Contents of",
         path: &file_path,
         start_html,
@@ -269,7 +285,7 @@ async fn index(
         title: Some(base_filename.to_string()),
         ..Default::default()
     }) {
-        Ok(html) => Html::from(html).into_response(),
+        Ok(html) => (response.body(()).unwrap(), Html::from(html)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
     }
 }
@@ -350,7 +366,7 @@ async fn extract_file(
 
     // Redirect domain if required
     if state.options.subdomains {
-        if let Some(authority) = request.headers().get("Host").cloned() {
+        if let Some(authority) = request.headers().get(header::HOST).cloned() {
             let authority = Authority::from_maybe_shared(authority).expect("bad Host header");
             let domain  = authority.host();
             let subdomains = domain.split(".");
@@ -374,11 +390,19 @@ async fn extract_file(
         }
     }
 
-    // lastmod caching
-    // TODO
-
     // Send and check the Last-Modified/If-Modified-Since headers
-    // TODO
+    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
+        && let Ok(request_date) = request_date.to_str()
+        && let Ok(date) = httpdate::parse_http_date(request_date)
+        && date == file_data.timestamp
+    {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
+
+    // lastmod caching
 
     // Type detection
     async fn identify_mime_type(details: &ZipFile, path: &str, id: usize) -> Result<(String, Option<String>), UnboxerError> {
@@ -400,10 +424,8 @@ async fn extract_file(
         // For HTML, check for a <meta charset>
         if mime == "text/html" {
             let header = details.get_file_vec(id, 1024).await?;
-            if let Ok(header_text) = std::str::from_utf8(&header) {
-                if let Some(captures) = META_CHARSET.captures(header_text) {
-                    return Ok((mime, Some(captures.get(1).unwrap().as_str().to_string())));
-                }
+            if let Ok(header_text) = std::str::from_utf8(&header) && let Some(captures) = META_CHARSET.captures(header_text) {
+                return Ok((mime, Some(captures.get(1).unwrap().as_str().to_string())));
             }
             return Ok((mime, None));
         }
@@ -418,7 +440,7 @@ async fn extract_file(
         return Ok((file_type.media_types()[0].to_string(), None));
     }
 
-    let (mut mime, mut charset) = match identify_mime_type(&details, &path, file_id.clone()).await {
+    let (mime, mut charset) = match identify_mime_type(&details, &path, file_id.clone()).await {
         Ok(mime) => mime,
         Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {:#?}", err)).into_response(),
     };
@@ -435,7 +457,10 @@ async fn extract_file(
         };
     }
     if let Some(charset) = charset {
-        mime = format!("{}; charset={}", mime, charset);
+        response = response.header(header::CONTENT_TYPE, format!("{}; charset={}", mime, charset));
+    }
+    else {
+        response = response.header(header::CONTENT_TYPE, mime);
     }
 
     // Cloudflare compresses only a small list of MIME types, and they don't include any of our storyfile formats
@@ -445,10 +470,7 @@ async fn extract_file(
     // Pipe the unzipped file to body
     // We already have the whole body for text files
     if let Some(data) = data {
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header("Content-Type", mime)
-            .body(Body::from(data)).unwrap();
+        return response.body(Body::from(data)).unwrap();
     }
     // Or else stream the output
     else {
@@ -456,10 +478,7 @@ async fn extract_file(
             Ok(body) => body,
             Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
         };
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header("Content-Type", mime)
-            .body(body).unwrap();
+        return response.body(body).unwrap();
     }
 }
 

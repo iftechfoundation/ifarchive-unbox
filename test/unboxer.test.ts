@@ -8,6 +8,9 @@ setup()
 const server_path = 'http://localhost:80'
 const server = request(server_path)
 
+const filfre_html_last_modified = new Date('2013-01-24Z11:07:52').toUTCString()
+const filfre_html_last_modified_stale = new Date('2013-01-20Z').toUTCString()
+
 describe('Homepage and indexes', () => {
     test('/', async () => {
         await server.get('/')
@@ -22,6 +25,7 @@ describe('Homepage and indexes', () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
         .expect('Content-Type', /html/)
+        .expect('Last-Modified', filfre_html_last_modified)
         .expect(/filfre\.exe/)
     })
 
@@ -46,6 +50,7 @@ describe('Zip resources', () => {
         .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /^text\/html; charset=(us-ascii|windows-1252)$/)
+        .expect('Last-Modified', filfre_html_last_modified)
         .expect(/Filfre: A Windows Interactive Fiction Interpreter/)
     })
 
@@ -85,6 +90,32 @@ describe('Zip resources', () => {
         .expect('Access-Control-Allow-Origin', '*')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'application/x-blorb;profile="glulx"')
+    })
+})
+
+describe('Last-Modified/If-Modified-Since', () => {
+    test('filfre.zip current', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
+        .set('If-Modified-Since', filfre_html_last_modified)
+        .expect(304)
+    })
+
+    test('filfre.zip stale', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
+        .set('If-Modified-Since', filfre_html_last_modified_stale)
+        .expect(200)
+    })
+
+    test('filfre.zip/Filfre.html current', async () => {
+        await server.get('/0ia9p4q5q4/Filfre.html')
+        .set('If-Modified-Since', filfre_html_last_modified)
+        .expect(304)
+    })
+
+    test('filfre.zip/Filfre.html stale', async () => {
+        await server.get('/0ia9p4q5q4/Filfre.html')
+        .set('If-Modified-Since', filfre_html_last_modified_stale)
+        .expect(200)
     })
 })
 
