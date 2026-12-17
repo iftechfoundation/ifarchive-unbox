@@ -20,6 +20,7 @@ describe('Homepage and indexes', () => {
         await server.get('/')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
+        .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /html/)
         .expect(/IF Archive Unboxing Service/)
@@ -28,6 +29,7 @@ describe('Homepage and indexes', () => {
     test('.zip (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
+        .expect('Cache-Control', 'max-age=300')
         .expect('Content-Type', /html/)
         .expect('Last-Modified', filfre_html_last_modified)
         .expect(/filfre\.exe/)
@@ -50,14 +52,32 @@ describe('Homepage and indexes', () => {
     test('JSON (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json')
         .expect(200)
+        .expect('Cache-Control', 'max-age=300')
         .expect('Content-Type', /json/)
-        .expect(/"filfre\.exe"/)
+        .expect({
+            files: ["Filfre.html", "bass.dll", "beyzork.fon", "filfre.exe", "filfre.ico", "helpers.ini",
+                "unicode1.dat", "unicode2.dat", "unicode3.dat", "unicode4.dat", "verbs1.ini", "verbs2.ini"],
+            "hash": "0ia9p4q5q4",
+        })
     })
 
     test('non existent', async () => {
         await server.get('/?url=/if-archive/fake/file.zip')
         .expect(404)
+        .expect('Cache-Control', 'max-age=300')
         .expect(/Unknown file/)
+    })
+
+    test('Non ifarchive.org file', async () => {
+        await server.get('/?url=https://iplayif.com/fake/file.zip')
+        .expect(400)
+        .expect('Cache-Control', 'max-age=31536000')
+    })
+
+    test('ifarchive.org file outside /if-archive/ folder', async () => {
+        await server.get('/?url=/infocom/interpreters/filfre/filfre.zip')
+        .expect(403)
+        .expect('Cache-Control', 'max-age=31536000')
     })
 })
 
@@ -72,6 +92,7 @@ describe('Search and open', () => {
     test('Search .zip (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode')
         .expect(200)
+        .expect('Cache-Control', 'max-age=300')
         .expect(/Files matching unicode in/)
         .expect(/unicode1\.dat/)
         .expect(/See all files/)
@@ -90,6 +111,7 @@ describe('Search and open', () => {
     test('Open exact file name (filfre.zip/helpers.ini)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=helpers.ini')
         .expect([301, 308])
+        .expect('Cache-Control', 'max-age=300')
         .expect('Location', '/0ia9p4q5q4/helpers.ini')
     })
 
@@ -116,6 +138,7 @@ describe('Zip resources', () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
+        .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
         .expect('Last-Modified', filfre_html_last_modified)
@@ -156,6 +179,7 @@ describe('Zip resources', () => {
         await server.get('/2jxm5epanu/Nightfall.gblorb')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
+        .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'application/x-blorb;profile="glulx"')
     })
@@ -176,6 +200,7 @@ describe('Zip resources', () => {
 
     test('non existent (filfre.zip/README)', async () => {
         await server.get('/0ia9p4q5q4/README')
+        .expect('Cache-Control', 'max-age=300')
         .expect(404)
     })
 })
@@ -190,6 +215,7 @@ describe('Last-Modified/If-Modified-Since', () => {
     test('filfre.zip stale', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .set('If-Modified-Since', filfre_html_last_modified_stale)
+        .expect('Cache-Control', 'max-age=300')
         .expect(200)
     })
 
@@ -202,6 +228,7 @@ describe('Last-Modified/If-Modified-Since', () => {
     test('filfre.zip/helpers.ini stale', async () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
         .set('If-Modified-Since', filfre_html_last_modified_stale)
+        .expect('Cache-Control', 'max-age=300')
         .expect(200)
     })
 })
@@ -233,12 +260,14 @@ describe('Subdomains and redirects', () => {
     test('Redirect HTML to subdomain', async () => {
         await server.get('/23trpo9d1a/SHERLOCK.HTM')
         .expect([301, 308])
+        .expect('Cache-Control', 'max-age=31536000')
         .expect('Location', '//23trpo9d1a.localhost/23trpo9d1a/SHERLOCK.HTM')
     })
 
     test('HTML file on subdomain (Sherlock.zip/SHERLOCK.HTM)', async () => {
         await sherlock_server.get('/23trpo9d1a/SHERLOCK.HTM')
         .expect(200)
+        .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/html/)
         .expect(/Sherlock by Melbourne House/)
@@ -247,6 +276,19 @@ describe('Subdomains and redirects', () => {
     test('Redirect safe file on subdomain to main domain', async () => {
         await sherlock_server.get('/23trpo9d1a/SHERL101.JPG')
         .expect([302, 307])
-        .expect('Location', /^\/\/localhost\/23trpo9d1a\/SHERL101.JPG/)
+        .expect('Location', '//localhost/23trpo9d1a/SHERL101.JPG?lastmod=887000400')
     })
+
+    test('Safe file on main domain with ?lastmod', async () => {
+        await server.get('/23trpo9d1a/SHERL101.JPG?lastmod=887000400')
+        .expect(200)
+        .expect('Cache-Control', 'max-age=31536000')
+    })
+
+    // Nginx's caching seems to be combining different domains, making this not worth doing
+    /*test('Too many subdomains', async () => {
+        await request('http://double.subdomains.localhost:80').get('/23trpo9d1a/SHERLOCK.HTM')
+        .expect(400)
+        .expect('Cache-Control', 'max-age=31536000')
+    })*/
 })

@@ -14,14 +14,14 @@ use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
-use axum::{Form, Router};
-use axum::http::{header, Method, Request, StatusCode};
+use axum::extract::{Path, Query, RawQuery, State};
+use axum::{Form, middleware, Router};
 use axum::response::{Html, IntoResponse, Json, Redirect, Response};
 use axum::routing::{get, post};
 use camino::{Utf8Path, Utf8PathBuf};
 use file_type::FileType;
 use handlebars::Handlebars;
+use http::{header, Method, Request, StatusCode};
 use http::uri::Authority;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -71,14 +71,15 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
                     .allow_methods([Method::GET, Method::POST])
                     .allow_origin(cors::Any)
                 )
-                .layer(compression::CompressionLayer::new()),
+                .layer(compression::CompressionLayer::new())
+                .layer(middleware::from_fn(unboxer_middleware))
         );
 
     router
 }
 
 #[derive(Deserialize)]
-struct IndexOptions {
+struct IndexQuery {
     json: Option<String>,
     open: Option<String>,
     search: Option<String>,
@@ -86,29 +87,29 @@ struct IndexOptions {
 }
 
 async fn index(
-    Query(query): Query<IndexOptions>,
+    Query(query): Query<IndexQuery>,
     State(state): State<UnboxerAppState<'_>>,
     request: Request<Body>,
-) -> impl IntoResponse {
+) -> Response {
     // No URL - show the index page
     let Some(url) = query.url else {
-        return (match state.templates.render("index", &()) {
-            Ok(html) => Ok(Html::from(html).into_response()),
-            Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e))),
-        }).into_response();
+        match state.templates.render("index", &()) {
+            Ok(html) => return Html::from(html).into_response(),
+            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", err)).into_response(),
+        }
     };
 
     // Normalise URLs
     let url = percent_encoding::percent_decode_str(&url).decode_utf8_lossy();
     if !VALID_ORIGINS.is_match(&url) {
-        return (StatusCode::BAD_REQUEST, "Sorry, we don't support files from outside the IF Archive".to_string()).into_response();
+        return error_cache_year(StatusCode::BAD_REQUEST, "Sorry, we don't support files from outside the IF Archive").into_response();
     }
 
     // Remove the "http://domain/" part
     let mut file_path = VALID_ORIGINS.replace(&url, "").into_owned();
 
     if !file_path.starts_with("if-archive/") {
-        return (StatusCode::FORBIDDEN, "Sorry, we don't support files outside the if-archive tree".to_string()).into_response();
+        return error_cache_year(StatusCode::FORBIDDEN, "Sorry, we don't support files outside the if-archive tree").into_response();
     }
 
     // Remove "if-archive/" and hash the path
@@ -141,6 +142,15 @@ async fn index(
         file_data.clone()
     };
 
+    // Check the If-Modified-Since header
+    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
+        && let Ok(request_date) = request_date.to_str()
+        && let Ok(date) = httpdate::parse_http_date(request_date)
+        && date == file_data.timestamp
+    {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+
     // Get details about this zip file from the cache (downloading it if needed)
     let details = match state.cache.get(file_data.hash).await {
         Ok(details) => details,
@@ -158,7 +168,7 @@ async fn index(
         // Look for a file case insensitively, possibly in a subfolder
         let open_regex = match Regex::new(&format!(r"(?i)(^|/){}$", regex::escape(&open))) {
             Ok(regex) => regex,
-            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid search term").into_response(),
+            Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
         };
         let results: Vec<&String> = files.iter().filter(|file| open_regex.is_match(file)).collect();
         if results.len() == 1 {
@@ -176,7 +186,7 @@ async fn index(
             if let Some(extension) = Utf8Path::new(&open).extension() {
                 let same_type_regexp = match Regex::new(&format!(r"(?i)\.{}$", regex::escape(&extension))) {
                     Ok(regex) => regex,
-                    Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid search term").into_response(),
+                    Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
                 };
                 let results: Vec<&String> = files.iter().filter(|file| same_type_regexp.is_match(file)).collect();
                 if results.len() == 1 {
@@ -187,14 +197,7 @@ async fn index(
         return (StatusCode::NOT_FOUND, "No matching file").into_response();
     }
 
-    // Send and check the Last-Modified/If-Modified-Since headers
-    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
-        && let Ok(request_date) = request_date.to_str()
-        && let Ok(date) = httpdate::parse_http_date(request_date)
-        && date == file_data.timestamp
-    {
-        return StatusCode::NOT_MODIFIED.into_response();
-    }
+    // Send the Last-Modified header
     let response = Response::builder()
         .status(StatusCode::OK)
         .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
@@ -204,7 +207,7 @@ async fn index(
     if let Some(search) = query.search {
         let search_regex = match Regex::new(&format!(r"(?i){}", regex::escape(&search))) {
             Ok(regex) => regex,
-            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Invalid search term").into_response(),
+            Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
         };
         let results: Vec<String> = files.into_iter().filter(|file| search_regex.is_match(file)).collect();
         if query.json.is_some() {
@@ -286,6 +289,7 @@ async fn index(
         ..Default::default()
     }) {
         Ok(html) => (response.body(()).unwrap(), Html::from(html)).into_response(),
+        //Ok(html) => finish_response(response, Html::from(html)),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
     }
 }
@@ -317,8 +321,15 @@ struct StatusResults {
     status: String,
 }
 
+#[derive(Deserialize, Serialize)]
+struct ExtractQuery {
+    lastmod: Option<String>,
+}
+
 async fn extract_file(
     Path((hash, path)): Path<(FileHash, String)>,
+    Query(query): Query<ExtractQuery>,
+    RawQuery(raw_query): RawQuery,
     State(state): State<UnboxerAppState<'_>>,
     request: Request<Body>,
 ) -> impl IntoResponse {
@@ -331,11 +342,50 @@ async fn extract_file(
         };
 
         if index.blocked_files.contains(&hash) {
-            return (StatusCode::FORBIDDEN, format!("Cannot handle file: {}", hash)).into_response();
+            return (StatusCode::FORBIDDEN, format!("Cannot handle file: {}", file_data.path)).into_response();
         }
 
         file_data.clone()
     };
+
+    // Check the If-Modified-Since header
+    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
+        && let Ok(request_date) = request_date.to_str()
+        && let Ok(date) = httpdate::parse_http_date(request_date)
+        && date == file_data.timestamp
+    {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+
+    // Redirect domain if required
+    if state.options.subdomains {
+        if let Some(authority) = request.headers().get(header::HOST).cloned() {
+            let authority = Authority::from_maybe_shared(authority).expect("bad Host header");
+            let domain  = authority.host();
+            let subdomains: Vec<&str> = domain.split(".").collect();
+            let subdomain_hash = FileHash::from_str(subdomains[0]).unwrap();
+            let subdomains_count = subdomains.len() - state.subdomains_count;
+
+            // Too many subdomains
+            // Nginx's caching seems to be combining different domains, making this not worth doing
+            /*if subdomains_count > 1 {
+                return error_cache_year(StatusCode::BAD_REQUEST, "Too many subdomains").into_response();
+            }*/
+
+            // Safe file on subdomain
+            if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
+                return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", &state.options.domain, hash, path, file_data.timestamp.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())).into_response();
+            }
+
+            // Unsafe file on main domain
+            if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
+                return (
+                    [(header::CACHE_CONTROL, "max-age=31536000")],
+                    Redirect::permanent(&format!("//{}.{}/{}/{}", hash, &state.options.domain, hash, path)),
+                ).into_response();
+            }
+        }
+    }
 
     // Redirect folder views back to the index
     if path.ends_with("/") {
@@ -354,7 +404,12 @@ async fn extract_file(
             let requested_path = UniCase::new(&path);
             for file in details.contents.keys() {
                 if UniCase::new(file) == requested_path {
-                    return Redirect::temporary(&format!("/{}/{}", hash, file)).into_response();
+                    if let Some(raw_query) = raw_query {
+                        return Redirect::temporary(&format!("/{}/{}?{}", hash, file, raw_query)).into_response();
+                    }
+                    else {
+                        return Redirect::temporary(&format!("/{}/{}", hash, file)).into_response();
+                    }
                 }
             }
             return (StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response();
@@ -364,45 +419,15 @@ async fn extract_file(
     // If we have normalised file paths, restore the original path
     // TODO
 
-    // Redirect domain if required
-    if state.options.subdomains {
-        if let Some(authority) = request.headers().get(header::HOST).cloned() {
-            let authority = Authority::from_maybe_shared(authority).expect("bad Host header");
-            let domain  = authority.host();
-            let subdomains = domain.split(".");
-            let subdomain_hash = FileHash::from_str(subdomains.clone().next().unwrap()).unwrap();
-            let subdomains_count = subdomains.count() - state.subdomains_count;
-
-            // Too many subdomains
-            if subdomains_count > 1 {
-                return (StatusCode::BAD_REQUEST, "Too many subdomains").into_response();
-            }
-
-            // Safe file on non-subdomain
-            if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
-                return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", &state.options.domain, hash, path, file_data.timestamp.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())).into_response();
-            }
-
-            // Unsafe file on main domain
-            if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
-                return Redirect::permanent(&format!("//{}.{}/{}/{}", hash, &state.options.domain, hash, path)).into_response();
-            }
-        }
-    }
-
-    // Send and check the Last-Modified/If-Modified-Since headers
-    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
-        && let Ok(request_date) = request_date.to_str()
-        && let Ok(date) = httpdate::parse_http_date(request_date)
-        && date == file_data.timestamp
-    {
-        return StatusCode::NOT_MODIFIED.into_response();
-    }
+    // Send the Last-Modified header
     let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
 
     // lastmod caching
+    if let Some(lastmod) = query.lastmod && !lastmod.is_empty() {
+        response = response.header(header::CACHE_CONTROL, "max-age=31536000");
+    }
 
     // Type detection
     async fn identify_mime_type(details: &ZipFile, path: &str, id: usize) -> Result<(String, Option<String>), UnboxerError> {
@@ -527,4 +552,26 @@ async fn status(
             status: "ok".into(),
         })
     )
+}
+
+fn error_cache_year(status: StatusCode, message: &'static str) -> impl IntoResponse {
+    (
+        status,
+        [(header::CACHE_CONTROL, "max-age=31536000")],
+        message,
+    )
+}
+
+async fn unboxer_middleware(request: axum::extract::Request, next: middleware::Next) -> Response {
+    let mut response = next.run(request).await;
+
+    // Add a Cache-Control header to any response without one
+    if response.status() < StatusCode::INTERNAL_SERVER_ERROR {
+        let headers = response.headers_mut();
+        if !headers.contains_key(header::CACHE_CONTROL) {
+            headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_str("max-age=300").unwrap());
+        }
+    }
+
+    response
 }

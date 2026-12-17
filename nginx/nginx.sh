@@ -72,6 +72,7 @@ if [ -n "$DOMAIN" ] && [ "$SUBDOMAINS" = "true" ]; then
 
 CACHE_DIR="$DATA_DIR/nginx-cache"
 mkdir -p $CACHE_DIR
+rm -rf $CACHE_DIR/*
 
 if [ "$SUPPORT_BYPASS" = "true" ]; then
     BYPASS="proxy_cache_bypass \$http_pragma;"
@@ -88,8 +89,8 @@ server {
     $SSL
     $GZIP
     proxy_cache cache;
-    proxy_cache_valid 301 365d;
-    proxy_cache_valid any 1d;
+    proxy_cache_valid 301 308 365d;
+    proxy_cache_valid any 5m;
     $BYPASS
 
     location / {
