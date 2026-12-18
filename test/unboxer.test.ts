@@ -1,9 +1,14 @@
+import fs from 'fs'
 import request from 'supertest'
-import {describe, test} from 'vitest'
+import {assert, describe, test} from 'vitest'
 
 import {setup} from './setup.ts'
 
 setup({
+    cache: {
+        // This size is carefully calibrated for the cache eviction test
+        max_size: 4200000,
+    },
     domain: 'localhost',
     index: {
         recheck_key: 'key',
@@ -303,6 +308,29 @@ describe('Status and recheck_index', () => {
         .send({key: 'key'})
         .expect(200)
         .expect('Index unchanged')
+    })
+})
+
+describe('Cache eviction', () => {
+    test('Cache evicts files as needed', async () => {
+        // Fill the cache up
+        await server.get('/?url=/if-archive/games/twine/EscapeFromClusterZeta.zip').expect(200)
+        await server.get('/?url=/if-archive/games/twine/esthers.zip').expect(200)
+
+        // Check the cache only has these two files
+        await server.get('/status')
+        .expect(200)
+        .expect(res => res.body.cache_entries == 2)
+        assert(fs.readdirSync('../data/cache/').length == 2, 'Cache folder had more files than expected')
+
+        // Request another large file
+        await server.get('/?url=/if-archive/games/twine/empyreum.zip').expect(200)
+
+        // Check the cache is down to one file
+        await server.get('/status')
+        .expect(200)
+        .expect(res => res.body.cache_entries == 1)
+        assert(fs.readdirSync('../data/cache/').length == 1, 'Cache folder had more files than expected')
     })
 })
 
