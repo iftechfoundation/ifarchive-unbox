@@ -114,6 +114,17 @@ describe('Archive formats', () => {
         .expect(/fizmo-0\.6\.1\/src\/fizmo\/fizmo.c/)
     })
 
+    test('Normalised .tar.gz file paths (mansion-19.2.tar.gz)', async () => {
+        await server.get('/?url=/if-archive/games/pc/mansion-19.2.tar.gz&json')
+        .expect(200)
+        .expect({
+            files: ["mansion-19.2", "mansion-19.2/COPYRIGHT", "mansion-19.2/Makefile", "mansion-19.2/README",
+                "mansion-19.2/THANKS", "mansion-19.2/mansion.6", "mansion-19.2/mansion.c", "mansion-19.2/mansion.exe",
+                "mansion-19.2/mansion.f", "mansion-19.2/mansion.h"],
+            hash: "020qx0inro",
+        })
+    })
+
     test('.tar.gz text file (fizmo-0.6.1.tar.gz/fizmo-0.6.1/README.txt)', async () => {
         await server.get('/07cf36hsc8/fizmo-0.6.1/README.txt')
         .expect(200)

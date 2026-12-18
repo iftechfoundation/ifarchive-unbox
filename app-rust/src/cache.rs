@@ -258,7 +258,9 @@ impl ZipFileData for ZipFileTarGz {
         let mut entries = tar.entries()?;
         while let Some(file) = entries.next().await {
             let file = file?;
-            contents.insert(file.path()?.to_str().unwrap().to_string(), file.raw_file_position() as usize);
+            // Clean the path, to remove initial ./ etc
+            let path = path_clean::clean(&file.path().unwrap()).into_string().expect("file path had bad unicode");
+            contents.insert(path, file.raw_file_position() as usize);
         }
         self.contents = Arc::new(contents);
         Ok(())
