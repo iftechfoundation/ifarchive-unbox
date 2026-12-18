@@ -198,7 +198,7 @@ impl ArchiveIndex {
                 if let Some(metadata) = file.metadata {
                     for item in metadata.item {
                         if item.key == "unbox-block"
-                            && let Some(value) = item.value.get(0)
+                            && let Some(value) = item.value.first()
                             && value == "true"
                         {
                                 self.blocked_files.insert(hash);

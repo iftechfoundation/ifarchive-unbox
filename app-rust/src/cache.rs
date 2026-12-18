@@ -49,7 +49,7 @@ const CACHE_FOLDER: &str = "data/cache/";
 enum ArchiveType {
     #[default]
     GZip,
-    LZW,
+    Lzw,
     Zip,
 }
 
@@ -60,8 +60,9 @@ pub struct ZipCache {
     client: Client,
 
     cache: Mutex<CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>>,
-    pending_downloads: Mutex<AHashMap<FileHash, Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>>>,
+    pending_downloads: Mutex<AHashMap<FileHash, SharedFutureZipFile>>,
 }
+type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
 
 impl ZipCache {
     pub async fn new(archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions) -> Result<ZipCacheShared, Box<dyn Error>> {
@@ -172,7 +173,7 @@ impl ZipFileInner {
         let extension = Utf8Path::new(&file_data.path).extension().unwrap().to_lowercase();
         let (archive_type, mut zipfile) = match extension.as_str() {
             "gz" => (ArchiveType::GZip, ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))),
-            "z" => (ArchiveType::LZW, ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))),
+            "z" => (ArchiveType::Lzw, ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))),
             "zip" => (ArchiveType::Zip, ZipFileInner::Zip(ZipFileZip (ZipFileInnerData::default()))),
             _ => unreachable!()
         };
@@ -220,7 +221,7 @@ impl ZipFileTarGz {
         // And .Z files with gzip in a subprocess
         else {
             let mut child = Command::new("gzip")
-                .args(&["-cd", &self.path])
+                .args(["-cd", &self.path])
                 .stdout(std::process::Stdio::piped())
                 .spawn()?;
             let reader = BufReader::new(child.stdout.take().unwrap());
@@ -248,7 +249,7 @@ impl ZipFileData for ZipFileTarGz {
         }
         else {
             let mut child = Command::new("gzip")
-                .args(&["-cd", &self.path])
+                .args(["-cd", &self.path])
                 .stdout(std::process::Stdio::piped())
                 .spawn()?;
             let reader = BufReader::new(child.stdout.take().unwrap());
@@ -259,7 +260,7 @@ impl ZipFileData for ZipFileTarGz {
         while let Some(file) = entries.next().await {
             let file = file?;
             // Clean the path, to remove initial ./ etc
-            let path = path_clean::clean(&file.path().unwrap()).into_string().expect("file path had bad unicode");
+            let path = path_clean::clean(file.path().unwrap()).into_string().expect("file path had bad unicode");
             contents.insert(path, file.raw_file_position() as usize);
         }
         self.contents = Arc::new(contents);
@@ -282,7 +283,7 @@ impl ZipFileData for ZipFileTarGz {
 
     async fn get_file_vec(&self, id: usize, max_length: usize) -> Result<Vec<u8>, UnboxerError> {
         let mut file = self.find_file(id).await?;
-        let vec: Vec<u8> = std::iter::repeat(0).take(max_length).collect();
+        let vec: Vec<u8> = std::iter::repeat_n(0, max_length).collect();
         let mut buf = vec.into_boxed_slice();
         let read = file.read(&mut buf).await?;
         let mut vec = Vec::from(buf);
@@ -397,7 +398,7 @@ impl ZipFileData for ZipFileZip {
         task::spawn_blocking(move || {
             let mut archive = zip::ZipArchive::new(file).unwrap();
             let mut file = archive.by_index(id)?;
-            let vec: Vec<u8> = std::iter::repeat(0).take(max_length).collect();
+            let vec: Vec<u8> = std::iter::repeat_n(0, max_length).collect();
             let mut buf = vec.into_boxed_slice();
             let read = file.read(&mut buf)?;
             let mut vec = Vec::from(buf);

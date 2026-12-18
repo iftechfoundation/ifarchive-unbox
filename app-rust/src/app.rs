@@ -59,7 +59,7 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
         templates: Arc::new(setup_templates()),
     };
 
-    let router = Router::new()
+    Router::new()
         .route("/", get(index))
         .route("/", post(recheck_index))
         .route("/{hash}/{*path}", get(extract_file))
@@ -73,9 +73,7 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
                 )
                 .layer(compression::CompressionLayer::new())
                 .layer(middleware::from_fn(unboxer_middleware))
-        );
-
-    router
+        )
 }
 
 #[derive(Deserialize)]
@@ -161,6 +159,7 @@ async fn index(
         if files.contains(&open) {
             return Redirect::permanent(&format!("/{}/{}", file_data.hash, open)).into_response();
         }
+
         // Look for a file case insensitively, possibly in a subfolder
         let open_regex = match Regex::new(&format!(r"(?i)(^|/){}$", regex::escape(&open))) {
             Ok(regex) => regex,
@@ -170,9 +169,10 @@ async fn index(
         if results.len() == 1 {
             return Redirect::permanent(&format!("/{}/{}", file_data.hash, results[0])).into_response();
         }
-        if results.len() > 0 {
+        if !results.is_empty() {
             return (StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response();
         }
+
         // No matching file, but if enabled we can look for another file of the same type
         if state.options.open_file_of_same_type {
             // Support trying to open ".html"
@@ -180,7 +180,7 @@ async fn index(
                 open.insert(0, 'a');
             }
             if let Some(extension) = Utf8Path::new(&open).extension() {
-                let same_type_regexp = match Regex::new(&format!(r"(?i)\.{}$", regex::escape(&extension))) {
+                let same_type_regexp = match Regex::new(&format!(r"(?i)\.{}$", regex::escape(extension))) {
                     Ok(regex) => regex,
                     Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
                 };
@@ -219,7 +219,7 @@ async fn index(
         else {
             return match state.templates.render("list", &ListResults {
                 all_link: true,
-                canonical: Some(format!("//{}/?url=/if-archive/{}", &state.options.domain, file_path)),
+                canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
                 domain: &state.options.domain,
                 files: results,
                 hash: file_data.hash,
@@ -273,8 +273,8 @@ async fn index(
     };
 
     // Show the list of files
-    return match state.templates.render("list", &ListResults {
-        canonical: Some(format!("//{}/?url=/if-archive/{}", &state.options.domain, file_path)),
+    match state.templates.render("list", &ListResults {
+        canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
         domain: &state.options.domain,
         files,
         hash: file_data.hash,
@@ -355,32 +355,30 @@ async fn extract_file(
     }
 
     // Redirect domain if required
-    if state.options.subdomains {
-        if let Some(authority) = request.headers().get(header::HOST).cloned() {
-            let authority = Authority::from_maybe_shared(authority).expect("bad Host header");
-            let domain  = authority.host();
-            let subdomains: Vec<&str> = domain.split(".").collect();
-            let subdomain_hash = FileHash::from_str(subdomains[0]).unwrap();
-            let subdomains_count = subdomains.len() - state.subdomains_count;
+    if state.options.subdomains && let Some(authority) = request.headers().get(header::HOST).cloned() {
+        let authority = Authority::from_maybe_shared(authority).expect("bad Host header");
+        let domain  = authority.host();
+        let subdomains: Vec<&str> = domain.split(".").collect();
+        let subdomain_hash = FileHash::from_str(subdomains[0]).unwrap();
+        let subdomains_count = subdomains.len() - state.subdomains_count;
 
-            // Too many subdomains
-            // Nginx's caching seems to be combining different domains, making this not worth doing
-            /*if subdomains_count > 1 {
-                return error_cache_year(StatusCode::BAD_REQUEST, "Too many subdomains").into_response();
-            }*/
+        // Too many subdomains
+        // Nginx's caching seems to be combining different domains, making this not worth doing
+        /*if subdomains_count > 1 {
+            return error_cache_year(StatusCode::BAD_REQUEST, "Too many subdomains").into_response();
+        }*/
 
-            // Safe file on subdomain
-            if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
-                return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", &state.options.domain, hash, path, file_data.timestamp.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())).into_response();
-            }
+        // Safe file on subdomain
+        if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
+            return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, path, file_data.timestamp.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())).into_response();
+        }
 
-            // Unsafe file on main domain
-            if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
-                return (
-                    [(header::CACHE_CONTROL, "max-age=31536000")],
-                    Redirect::permanent(&format!("//{}.{}/{}/{}", hash, &state.options.domain, hash, path)),
-                ).into_response();
-            }
+        // Unsafe file on main domain
+        if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
+            return (
+                [(header::CACHE_CONTROL, "max-age=31536000")],
+                Redirect::permanent(&format!("//{}.{}/{}/{}", hash, state.options.domain, hash, path)),
+            ).into_response();
         }
     }
 
@@ -395,7 +393,7 @@ async fn extract_file(
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
     };
     let file_id = match details.contents.get(&path) {
-        Some(raw_name) => raw_name.clone(),
+        Some(raw_name) => *raw_name,
         None => {
             // Support HTML files designed on case-insensitive file systems by looking for files with the same name ignoring case
             let requested_path = UniCase::new(&path);
@@ -456,27 +454,22 @@ async fn extract_file(
         // Try the file_type library
         let header = details.get_file_vec(id, 2048).await?;
         let file_type = FileType::from_bytes(header);
-        if let Some(new_mime) = file_type.media_types().get(0) {
+        if let Some(new_mime) = file_type.media_types().first() {
             mime = new_mime.to_string();
         }
-        return Ok((mime, None));
+        Ok((mime, None))
     }
 
-    let (mime, mut charset) = match identify_mime_type(&details, &path, file_id.clone()).await {
+    let (mime, mut charset) = match identify_mime_type(&details, &path, file_id).await {
         Ok(mime) => mime,
         Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {:#?}", err)).into_response(),
     };
 
     // For text types try to find an encoding
     let mut data: Option<Vec<u8>> = None;
-    if charset.is_none() && mime.starts_with("text/") {
-        match details.detect_text_encoding(file_id.clone()).await {
-            Ok((dt, cs)) => {
-                data = Some(dt);
-                charset = Some(cs);
-            }
-            Err(_) => {},
-        };
+    if charset.is_none() && mime.starts_with("text/") && let Ok((dt, cs)) = details.detect_text_encoding(file_id).await {
+        data = Some(dt);
+        charset = Some(cs);
     }
     if let Some(charset) = charset {
         response = response.header(header::CONTENT_TYPE, format!("{}; charset={}", mime, charset));
@@ -492,7 +485,7 @@ async fn extract_file(
     // Pipe the unzipped file to body
     // We already have the whole body for text files
     if let Some(data) = data {
-        return response.body(Body::from(data)).unwrap();
+        response.body(Body::from(data)).unwrap()
     }
     // Or else stream the output
     else {
@@ -500,7 +493,7 @@ async fn extract_file(
             Ok(body) => body,
             Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
         };
-        return response.body(body).unwrap();
+        response.body(body).unwrap()
     }
 }
 

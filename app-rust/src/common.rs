@@ -77,7 +77,7 @@ impl FileHash {
 impl FromStr for FileHash {
     type Err = std::num::ParseIntError;
     fn from_str(val: &str) -> Result<Self, Self::Err> {
-        u64::from_str_radix(val, 36).map(|val| FileHash(val))
+        u64::from_str_radix(val, 36).map(FileHash)
     }
 }
 
