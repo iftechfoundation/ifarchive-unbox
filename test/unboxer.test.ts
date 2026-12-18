@@ -47,6 +47,18 @@ describe('Homepage: indexes, search, and open', () => {
         })
     })
 
+    test('Index encodes URL-unsafe characters', async () => {
+        await server.get('/?url=/if-archive/games/pc/spanish/zoo.zip')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/<a href="\/0impc5w62r\/G%23ZOO\.0">G#ZOO\.0<\/a>/)
+
+        await server.get('/?url=/if-archive/games/ink/A Woman\'s Duty.zip')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/<a href="\/\/26kcyupiop.localhost\/26kcyupiop\/A%20Woman%27s%20Duty\/index.html">A Woman&#x27;s Duty\/index\.html<\/a>/)
+    })
+
     test('Index has open button for HTML file (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
