@@ -5,6 +5,9 @@ import {setup} from './setup.ts'
 
 setup({
     domain: 'localhost',
+    index: {
+        recheck_key: 'key',
+    },
     open_file_of_same_type: true,
     subdomains: true,
 })
@@ -285,6 +288,24 @@ describe('Subdomains and redirects', () => {
     })
 })
 
+describe('Status and recheck_index', () => {
+    test('Status', async () => {
+        await server.get('/status')
+        .expect(200)
+        .expect('Cache-Control', 'private, no-cache, no-store')
+        .expect('Content-Type', /json/)
+        .expect(/{"cache_entries":\d+,"index_files":\d+,"status":"ok"}/)
+    })
+
+    test('Recheck the index', async () => {
+        await server.post('/?recheck_index')
+        .type('form')
+        .send({key: 'key'})
+        .expect(200)
+        .expect('Index unchanged')
+    })
+})
+
 describe('Errors', () => {
     test('Non existent archive', async () => {
         await server.get('/?url=/if-archive/fake/file.zip')
@@ -322,4 +343,17 @@ describe('Errors', () => {
         .expect(400)
         .expect('Cache-Control', 'max-age=31536000')
     })*/
+
+    test('Recheck the index with incorrect key', async () => {
+        await server.post('/?recheck_index')
+        .type('form')
+        .send({key: 'badkey'})
+        .expect(401)
+        .expect('Secret key does not match')
+
+        await server.post('/?recheck_index')
+        .type('form')
+        .expect(400)
+        .expect('Invalid request')
+    })
 })
