@@ -11,6 +11,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use std::borrow::Cow;
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,7 +39,6 @@ pub struct ArchiveIndex {
     pub hash_to_file: AHashMap<FileHash, ArchiveIndexFileData>,
     pub path_to_hash: AHashMap<String, ArchiveIndexFileData>,
     pub symlinked_dirs: Vec<(String, String)>,
-    pub symlinked_files: AHashMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -159,7 +159,7 @@ impl ArchiveIndex {
         self.hash_to_file.clear();
         self.path_to_hash.clear();
         self.symlinked_dirs.clear();
-        self.symlinked_files.clear();
+        let mut symlinked_files: AHashMap<String, String> = AHashMap::new();
 
         // Process each <file> record
         for file in parsed_data.file {
@@ -174,7 +174,11 @@ impl ArchiveIndex {
                     Symlink::File {path} => {
                         if SUPPORTED_ZIP_FORMATS.is_match(file_path) {
                             // Resolve the relative path
-                            self.symlinked_files.insert(file_path.to_string(), path_clean::clean(format!("{}{}", file_path, path)).into_string().expect("path somehow had bad unicode"));
+                            let mut new_path = PathBuf::new();
+                            new_path.push(file_path);
+                            new_path.pop();
+                            new_path.push(path.as_ref());
+                            symlinked_files.insert(file_path.to_string(), path_clean::clean(new_path).into_string().expect("path somehow had bad unicode"));
                         }
                     },
                 }
@@ -204,7 +208,14 @@ impl ArchiveIndex {
             }
         }
 
-        println!("ArchiveIndex: found {} zip files, {} symlinked dirs, {} symlinked files, {} blocked files", self.hash_to_file.len(), self.symlinked_dirs.len(), self.symlinked_files.len(), self.blocked_files.len());
+        // Insert references for the symlinked files into path_to_hash
+        for (source, dest) in &symlinked_files {
+            if let Some(file_data) = self.path_to_hash.get(dest) {
+                self.path_to_hash.insert(source.clone(), file_data.clone());
+            }
+        }
+
+        println!("ArchiveIndex: found {} zip files, {} symlinked dirs, {} symlinked files, {} blocked files", self.hash_to_file.len(), self.symlinked_dirs.len(), symlinked_files.len(), self.blocked_files.len());
 
         Ok(())
     }

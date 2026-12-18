@@ -114,20 +114,14 @@ async fn index(
 
     // Remove "if-archive/" and hash the path
     file_path = file_path[11..].to_string();
-    let file_pathbuf = Utf8PathBuf::from(&file_path);
 
-    // Handle symlinks
+    // Handle symlinks directories (symlinked files are just handled by looking up the path)
     let file_data = {
         let index = state.archive_index.read().await;
-        if let Some(dest) = index.symlinked_files.get(&file_path).cloned() {
-            file_path = dest;
-        }
-        else {
-            for (src, dest) in &index.symlinked_dirs {
-                if file_path.starts_with(src) {
-                    let _ = file_path.replace(src, dest);
-                    break;
-                }
+        for (src, dest) in &index.symlinked_dirs {
+            if file_path.starts_with(src) {
+                let _ = file_path.replace(src, dest);
+                break;
             }
         }
 
@@ -141,6 +135,8 @@ async fn index(
 
         file_data.clone()
     };
+    // Update file_path in case it's a symlinked file
+    file_path = file_data.path;
 
     // Check the If-Modified-Since header
     if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
@@ -203,6 +199,7 @@ async fn index(
         .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
 
     // Search for files
+    let file_pathbuf = Utf8PathBuf::from(&file_path);
     let base_filename = file_pathbuf.file_name().unwrap();
     if let Some(search) = query.search {
         let search_regex = match Regex::new(&format!(r"(?i){}", regex::escape(&search))) {
@@ -415,9 +412,6 @@ async fn extract_file(
             return (StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response();
         },
     };
-
-    // If we have normalised file paths, restore the original path
-    // TODO
 
     // Send the Last-Modified header
     let mut response = Response::builder()

@@ -23,7 +23,7 @@ const sherlock_server = request('http://23trpo9d1a.localhost:80')
 const filfre_html_last_modified = new Date('2013-01-24Z11:07:52').toUTCString()
 const filfre_html_last_modified_stale = new Date('2013-01-20Z').toUTCString()
 
-describe('Homepage: indexes, search, and open', () => {
+describe('Homepage and indexes', () => {
     test('/', async () => {
         await server.get('/')
         .expect(200)
@@ -67,6 +67,16 @@ describe('Homepage: indexes, search, and open', () => {
         .expect(/<a href="\/\/26kcyupiop.localhost\/26kcyupiop\/A%20Woman%27s%20Duty\/index.html">A Woman&#x27;s Duty\/index\.html<\/a>/)
     })
 
+    test('Index handles symlinked files (eliza.zip)', async () => {
+        await server.get('/?url=/if-archive/games/zcode/eliza.zip')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/<link rel="canonical" href="\/\/localhost\/\?url=\/if-archive\/games\/source\/inform\/eliza\.zip">/)
+        .expect(/Contents of <a href="https:\/\/ifarchive.org\/if-archive\/games\/source\/inform\/eliza\.zip">games\/source\/inform\/eliza\.zip<\/a>/)
+    })
+})
+
+describe('Search and open', () => {
     test('Index has open button for HTML file (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
