@@ -435,7 +435,7 @@ async fn extract_file(
         let ext = path_as_path.extension().or_else(|| path_as_path.file_name()).unwrap();
 
         // We define some file types for common extensions
-        let mime = if let Some(found) = COMMON_FILE_TYPES.get(&ext) {
+        let mut mime = if let Some(found) = COMMON_FILE_TYPES.get(&ext) {
             found.to_string()
         }
         // Or else use mime_guess
@@ -462,7 +462,10 @@ async fn extract_file(
         // Try the file_type library
         let header = details.get_file_vec(id, 2048).await?;
         let file_type = FileType::from_bytes(header);
-        return Ok((file_type.media_types()[0].to_string(), None));
+        if let Some(new_mime) = file_type.media_types().get(0) {
+            mime = new_mime.to_string();
+        }
+        return Ok((mime, None));
     }
 
     let (mime, mut charset) = match identify_mime_type(&details, &path, file_id.clone()).await {

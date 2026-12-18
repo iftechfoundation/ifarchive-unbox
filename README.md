@@ -37,7 +37,8 @@ For a complete description of Unbox's capabilities, see the [specification docum
 To run with [Docker Compose][]:
 
 ```
-docker-compose up --build -d
+cargo build --manifest-path app-rust/Cargo.toml --release
+docker compose up --build -d
 ```
 
 To adjust configuration options, create a file `data/options.json` containing a JSON map. (The `data` directory will be created the first time you start the service.) See the [options.json](./doc/options.json.md) documentation for configuration details.
@@ -54,20 +55,20 @@ The service uses ports 80 (for the outward-facing nginx server) and 8080 (for th
 If you modify the source code, you must bring the service down and back up to see changes:
 
 ```
-docker-compose down
-docker-compose up --build
+docker compose down
+cargo build --manifest-path app-rust/Cargo.toml --release
+docker compose up --build
 ```
 
 Then once you are satisfied, run the containers in the background with `-d`:
 
 ```
-docker-compose down
-docker-compose up --build -d
+docker compose down
+docker compose up --build -d
 ```
 
 If you need to empty the cache, follow these steps:
 
-1. `docker-compose down`
-2. `rm -rf data/cache data/nginx-cache`
-3. Clear the Cloudflare cache
-4. `docker-compose up --build -d`
+1. `docker compose down`
+2. Clear the Cloudflare cache
+3. `docker compose up --build -d`

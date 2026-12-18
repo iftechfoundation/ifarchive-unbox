@@ -15,7 +15,7 @@ const sherlock_server = request('http://23trpo9d1a.localhost:80')
 const filfre_html_last_modified = new Date('2013-01-24Z11:07:52').toUTCString()
 const filfre_html_last_modified_stale = new Date('2013-01-20Z').toUTCString()
 
-describe('Homepage and indexes', () => {
+describe('Homepage: indexes, search, and open', () => {
     test('/', async () => {
         await server.get('/')
         .expect(200)
@@ -35,20 +35,6 @@ describe('Homepage and indexes', () => {
         .expect(/filfre\.exe/)
     })
 
-    test('.tar.gz (fizmo-0.6.1.tar.gz)', async () => {
-        await server.get('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz')
-        .expect(200)
-        .expect('Content-Type', /html/)
-        .expect(/fizmo-0\.6\.1\/src\/fizmo\/fizmo.c/)
-    })
-
-    test('.tar.Z (sciibin-3.1.tar.Z)', async () => {
-        await server.get('/?url=/if-archive/download-tools/unix/sciibin-3.1.tar.Z')
-        .expect(200)
-        .expect('Content-Type', /html/)
-        .expect(/sciibin\.c/)
-    })
-
     test('JSON (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json')
         .expect(200)
@@ -61,27 +47,6 @@ describe('Homepage and indexes', () => {
         })
     })
 
-    test('non existent', async () => {
-        await server.get('/?url=/if-archive/fake/file.zip')
-        .expect(404)
-        .expect('Cache-Control', 'max-age=300')
-        .expect(/Unknown file/)
-    })
-
-    test('Non ifarchive.org file', async () => {
-        await server.get('/?url=https://iplayif.com/fake/file.zip')
-        .expect(400)
-        .expect('Cache-Control', 'max-age=31536000')
-    })
-
-    test('ifarchive.org file outside /if-archive/ folder', async () => {
-        await server.get('/?url=/infocom/interpreters/filfre/filfre.zip')
-        .expect(403)
-        .expect('Cache-Control', 'max-age=31536000')
-    })
-})
-
-describe('Search and open', () => {
     test('Index has open button for HTML file (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
@@ -126,14 +91,11 @@ describe('Search and open', () => {
         .expect([301, 308])
         .expect('Location', '/0ia9p4q5q4/Filfre.html')
     })
-
-    test('Open non-existent file (filfre.zip/README)', async () => {
-        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=README')
-        .expect(404)
-    })
 })
 
-describe('Zip resources', () => {
+describe('Archive formats', () => {
+    // .zip index test is above
+
     test('.zip text file (filfre.zip/helpers.ini)', async () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
         .expect(200)
@@ -145,12 +107,26 @@ describe('Zip resources', () => {
         .expect(/about/)
     })
 
+    test('.tar.gz (fizmo-0.6.1.tar.gz)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/fizmo-0\.6\.1\/src\/fizmo\/fizmo.c/)
+    })
+
     test('.tar.gz text file (fizmo-0.6.1.tar.gz/fizmo-0.6.1/README.txt)', async () => {
         await server.get('/07cf36hsc8/fizmo-0.6.1/README.txt')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
         .expect(/Fizmo is a Z-Machine interpreter \("Fizmo Interprets Z-Machine Opcodes"\)/)
+    })
+
+    test('.tar.Z (sciibin-3.1.tar.Z)', async () => {
+        await server.get('/?url=/if-archive/download-tools/unix/sciibin-3.1.tar.Z')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/sciibin\.c/)
     })
 
     test('.tar.Z text file (sciibin-3.1.tar.Z/README)', async () => {
@@ -160,12 +136,14 @@ describe('Zip resources', () => {
         .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
         .expect(/sciibin  - view and extract from binscii files/)
     })
+})
 
+describe('File types and unicode', () => {
     test('.zip binary file (filfre.zip/filfre.exe)', async () => {
         await server.get('/0ia9p4q5q4/filfre.exe')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /^application\//)
+        .expect('Content-Type', 'application/octet-stream')
     })
 
     test('.zip PDF file (Nightfall.zip/Nightfall Map.pdf)', async () => {
@@ -198,10 +176,25 @@ describe('Zip resources', () => {
         .expect('Content-Type', 'image/png')
     })
 
-    test('non existent (filfre.zip/README)', async () => {
-        await server.get('/0ia9p4q5q4/README')
-        .expect('Cache-Control', 'max-age=300')
-        .expect(404)
+    test('Unknown file type', async () => {
+        await server.get('/19ozsz9ik1/CASTLE2.D$$')
+        .expect(200)
+        .expect('Content-Type', 'application/octet-stream')
+    })
+
+    test('Unicode index', async () => {
+        await server.get('/?url=/if-archive/games/zcode/russian/metamorpR.zip')
+        .expect(200)
+        .expect('Content-Type', 'text/html; charset=utf-8')
+        .expect(/Варианты Прохождения\.txt/)
+    })
+
+    test('Unicode file content', async () => {
+        await server.get('/1uocvi9esl/Варианты%20Прохождения.txt')
+        .expect(200)
+        .expect('Content-Type', 'text/plain; charset=windows-1251')
+        // Supertest doesn't decode based on the charset so we'd have to manually do it. TODO
+        //.expect(/Как достать свиток из трубки/)
     })
 })
 
@@ -230,23 +223,6 @@ describe('Last-Modified/If-Modified-Since', () => {
         .set('If-Modified-Since', filfre_html_last_modified_stale)
         .expect('Cache-Control', 'max-age=300')
         .expect(200)
-    })
-})
-
-describe('Unicode', () => {
-    test('Unicode index', async () => {
-        await server.get('/?url=/if-archive/games/zcode/russian/metamorpR.zip')
-        .expect(200)
-        .expect('Content-Type', 'text/html; charset=utf-8')
-        .expect(/Варианты Прохождения\.txt/)
-    })
-
-    test('Unicode file content', async () => {
-        await server.get('/1uocvi9esl/Варианты%20Прохождения.txt')
-        .expect(200)
-        .expect('Content-Type', 'text/plain; charset=windows-1251')
-        // Supertest doesn't decode based on the charset so we'd have to manually do it. TODO
-        //.expect(/Как достать свиток из трубки/)
     })
 })
 
@@ -283,6 +259,38 @@ describe('Subdomains and redirects', () => {
         await server.get('/23trpo9d1a/SHERL101.JPG?lastmod=887000400')
         .expect(200)
         .expect('Cache-Control', 'max-age=31536000')
+    })
+})
+
+describe('Errors', () => {
+    test('Non existent archive', async () => {
+        await server.get('/?url=/if-archive/fake/file.zip')
+        .expect(404)
+        .expect('Cache-Control', 'max-age=300')
+        .expect(/Unknown file/)
+    })
+
+    test('Non ifarchive.org file', async () => {
+        await server.get('/?url=https://iplayif.com/fake/file.zip')
+        .expect(400)
+        .expect('Cache-Control', 'max-age=31536000')
+    })
+
+    test('ifarchive.org file outside /if-archive/ folder', async () => {
+        await server.get('/?url=/infocom/interpreters/filfre/filfre.zip')
+        .expect(403)
+        .expect('Cache-Control', 'max-age=31536000')
+    })
+
+    test('Extract non existent file (filfre.zip/README)', async () => {
+        await server.get('/0ia9p4q5q4/README')
+        .expect('Cache-Control', 'max-age=300')
+        .expect(404)
+    })
+
+    test('Open non-existent file (filfre.zip/README)', async () => {
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=README')
+        .expect(404)
     })
 
     // Nginx's caching seems to be combining different domains, making this not worth doing
