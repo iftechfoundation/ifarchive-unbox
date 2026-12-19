@@ -31,7 +31,7 @@ async fn main() {
 
     let client = reqwest::Client::new();
 
-    let (cache, archive_index) = ZipCache::new(&client, &options).await.unwrap();
+    let (cache, archive_index) = ZipCache::new(&client, &options, camino::Utf8Path::new("data")).await.unwrap();
 
     let app = setup_router(&archive_index, &cache, &options);
 

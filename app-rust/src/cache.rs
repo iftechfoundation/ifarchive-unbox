@@ -21,7 +21,7 @@ use ahash::{AHashMap, RandomState};
 use async_compression::tokio::bufread::GzipDecoder;
 use async_tar::{Archive, Entry};
 use axum::body::Body;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use clru::{CLruCache, CLruCacheConfig, WeightScale};
 use enum_dispatch::enum_dispatch;
@@ -42,7 +42,6 @@ use zip::unstable::read::ZipIterable;
 use super::*;
 
 const BUFFER_SIZE: usize = 32768;
-const CACHE_FOLDER: &str = "data/cache/";
 
 #[derive(Debug, Default)]
 enum ArchiveType {
@@ -61,19 +60,21 @@ pub struct ZipCacheInner {
     cache: CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>,
     client: Client,
     download_counter: u32,
+    folder: Utf8PathBuf,
     pending_downloads: AHashMap<FileHash, SharedFutureZipFile>,
 }
 type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
 
 impl ZipCache {
-    /** `ZipCache::new` returns both a `ZipCache` and an `ArchiveIndexShared` because they have references to each other */
-    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<(ZipCache, ArchiveIndex), Box<dyn Error>> {
+    /** `ZipCache::new` returns both a `ZipCache` and an `ArchiveIndex` because they have references to each other */
+    pub async fn new(client: &Client, options: &UnboxerOptions, data_dir: &Utf8Path) -> Result<(ZipCache, ArchiveIndex), Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
-        let _ = fs::remove_dir_all(CACHE_FOLDER).await;
-        fs::create_dir(CACHE_FOLDER).await?;
+        let folder = data_dir.join("cache");
+        let _ = fs::remove_dir_all(&folder).await;
+        fs::create_dir(&folder).await?;
 
-        // Create an ArchiveIndexShared
-        let archive_index = ArchiveIndex::new(client, options).await?;
+        // Create an ArchiveIndex
+        let archive_index = ArchiveIndex::new(client, options, data_dir).await?;
 
         let cache = ZipCache(Arc::new(Mutex::new(ZipCacheInner {
             archive_index: archive_index.clone(),
@@ -85,6 +86,7 @@ impl ZipCache {
             ),
             client: client.clone(),
             download_counter: 0,
+            folder,
             pending_downloads: AHashMap::new(),
         })));
 
@@ -137,14 +139,14 @@ impl ZipCache {
     }
 
     async fn into_download(self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
-        let (archive_index, archive_url, client, download_counter) = {
+        let (archive_index, archive_url, client, path) = {
             let mut self_locked = self.lock()?;
             self_locked.download_counter = self_locked.download_counter.wrapping_add(1);
             (
                 self_locked.archive_index.clone(),
                 self_locked.archive_url.clone(),
                 self_locked.client.clone(),
-                self_locked.download_counter,
+                self_locked.folder.join(format!("{}_{:x}", hash, self_locked.download_counter)),
             )
         };
 
@@ -152,11 +154,10 @@ impl ZipCache {
         let file_data = archive_index.read()?.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
         let url = format!("{}if-archive/{}", archive_url, file_data.path);
-        let path = format!("{}{}_{:x}", CACHE_FOLDER, hash, download_counter);
-        download_to_file(&client, &url, &path).await?;
+        download_to_file(&client, &url, path.as_str()).await?;
 
         // Create a ZipFileInner, which will handle processing the downloaded file
-        let zipfile = Arc::new(ZipFileInner::new(&file_data, &path).await?);
+        let zipfile = Arc::new(ZipFileInner::new(&file_data, path.as_str()).await?);
 
         // Add this zipfile into the cache
         // Except: it's very unlikely to happen, but it's possible that a file could be either updated or removed
