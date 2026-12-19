@@ -2,7 +2,7 @@
 
 cd "$(dirname "$0")/"
 
-mkdir -p ../data
+mkdir -p data
 
 cargo build --manifest-path ../app-rust/Cargo.toml --release
 docker compose -f ../docker-compose.yml build --quiet

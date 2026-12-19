@@ -1,0 +1,13 @@
+services:
+  app:
+    volumes:
+      - ./test/data:/home/data
+
+  certbot:
+    volumes:
+      - ./test/data:/home/data
+      - ./test/data/certbot:/etc/letsencrypt
+
+  nginx:
+    volumes:
+      - ./test/data:/home/data

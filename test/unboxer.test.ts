@@ -401,7 +401,7 @@ describe('Cache eviction', () => {
         await server.get('/status')
         .expect(200)
         .expect(res => res.body.cache_entries == 2)
-        assert(fs.readdirSync('../data/cache/').length == 2, 'Cache folder had more files than expected')
+        assert(fs.readdirSync('data/cache/').length == 2, 'Cache folder had more files than expected')
 
         // Request another large file
         await server.get('/?url=/if-archive/games/twine/empyreum.zip').expect(200)
@@ -410,7 +410,7 @@ describe('Cache eviction', () => {
         await server.get('/status')
         .expect(200)
         .expect(res => res.body.cache_entries == 1)
-        assert(fs.readdirSync('../data/cache/').length == 1, 'Cache folder had more files than expected')
+        assert(fs.readdirSync('data/cache/').length == 1, 'Cache folder had more files than expected')
     })
 })
 

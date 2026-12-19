@@ -12,8 +12,8 @@ export function setup(options: any) {
 }
 
 function docker_up(options: any) {
-    fs.writeFileSync('../data/options.json', JSON.stringify(options))
-    execSync('docker compose -f ../docker-compose.yml up -d --wait', { stdio: 'inherit' })
+    fs.writeFileSync('data/options.json', JSON.stringify(options))
+    execSync('docker compose -f ../docker-compose.yml -f compose.test.yaml up -d --wait', { stdio: 'inherit' })
 }
 
 function docker_down() {
