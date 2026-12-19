@@ -116,8 +116,14 @@ describe('Search and open', () => {
 
     test('Open file of same type (filfre.zip/Filfre.html)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=index.html')
-        .expect([301, 308])
+        .expect([301, 307])
         .expect('Location', '/0ia9p4q5q4/Filfre.html')
+    })
+
+    test('Open unicode file name (metamorpR.zip/Варианты%20Прохождения.txt)', async () => {
+        await server.get('/?url=/if-archive/games/zcode/russian/metamorpR.zip&open=Варианты%20Прохождения.txt')
+        .expect([301, 308])
+        .expect('Location', encodeURI('/1uocvi9esl/Варианты Прохождения.txt'))
     })
 })
 
@@ -302,11 +308,24 @@ describe('Subdomains and redirects', () => {
         .expect('Location', '/23trpo9d1a/SHERL101.JPG')
     })
 
+    test('Redirects unicode file with wrong case', async () => {
+        await server.get('/1uocvi9esl/ВАРИАНТЫ ПРОХОЖДЕНИЯ.TXT')
+        .expect([301, 307, 308])
+        .expect('Location', encodeURI('/1uocvi9esl/Варианты Прохождения.txt'))
+    })
+
     test('Redirect HTML to subdomain', async () => {
         await server.get('/23trpo9d1a/SHERLOCK.HTM')
         .expect([301, 308])
         .expect('Cache-Control', 'max-age=31536000')
         .expect('Location', '//23trpo9d1a.localhost/23trpo9d1a/SHERLOCK.HTM')
+    })
+
+    test('Redirect HTML with unicode filename to subdomain', async () => {
+        await server.get('/0dkzzaa7mk/Нигахига.html')
+        .expect([301, 308])
+        .expect('Cache-Control', 'max-age=31536000')
+        .expect('Location', encodeURI('//0dkzzaa7mk.localhost/0dkzzaa7mk/Нигахига.html'))
     })
 
     test('HTML file on subdomain (Sherlock.zip/SHERLOCK.HTM)', async () => {
@@ -322,6 +341,12 @@ describe('Subdomains and redirects', () => {
         await subdomain_server.get('/23trpo9d1a/SHERL101.JPG')
         .expect([302, 307])
         .expect('Location', '//localhost/23trpo9d1a/SHERL101.JPG?lastmod=887000400')
+    })
+
+    test('Redirect safe unicode file on subdomain to main domain', async () => {
+        await subdomain_server.get('/1uocvi9esl/Варианты Прохождения.txt')
+        .expect([302, 307])
+        .expect('Location', encodeURI('//localhost/1uocvi9esl/Варианты Прохождения.txt?lastmod=1214315869'))
     })
 
     test('Safe file on main domain with ?lastmod', async () => {

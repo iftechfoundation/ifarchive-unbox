@@ -22,6 +22,7 @@ use file_type::FileType;
 use handlebars::Handlebars;
 use http::{header, Method, Request, StatusCode};
 use http::uri::Authority;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tower::ServiceBuilder;
@@ -42,6 +43,9 @@ pub static INDEX_HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)
 
 /** A HTML file's `<meta charset` */
 pub static META_CHARSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<meta\s+charset=['"]?([\w-]+)['"]?\s*\/?>"#).unwrap());
+
+/** A AsciiSet for redirects */
+const REDIRECT_FILE_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'/');
 
 #[derive(Clone)]
 pub struct UnboxerAppState<'a> {
@@ -160,7 +164,7 @@ async fn index(
     if let Some(mut open) = query.open {
         // Check for the exact file path
         if files.contains(&open) {
-            return Redirect::permanent(&format!("/{}/{}", file_data.hash, open)).into_response();
+            return Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(&open, REDIRECT_FILE_SET).to_string())).into_response();
         }
 
         // Look for a file case insensitively, possibly in a subfolder
@@ -170,7 +174,7 @@ async fn index(
         };
         let results: Vec<&String> = files.iter().filter(|file| open_regex.is_match(file)).collect();
         if results.len() == 1 {
-            return Redirect::permanent(&format!("/{}/{}", file_data.hash, results[0])).into_response();
+            return Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(&results[0], REDIRECT_FILE_SET).to_string())).into_response();
         }
         if !results.is_empty() {
             return (StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response();
@@ -189,7 +193,7 @@ async fn index(
                 };
                 let results: Vec<&String> = files.iter().filter(|file| same_type_regexp.is_match(file)).collect();
                 if results.len() == 1 {
-                    return Redirect::permanent(&format!("/{}/{}", file_data.hash, results[0])).into_response();
+                    return Redirect::temporary(&format!("/{}/{}", file_data.hash, utf8_percent_encode(&results[0], REDIRECT_FILE_SET).to_string())).into_response();
                 }
             }
         }
@@ -373,21 +377,21 @@ async fn extract_file(
 
         // Safe file on subdomain
         if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
-            return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, path, file_data.timestamp)).into_response();
+            return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET).to_string(), file_data.timestamp)).into_response();
         }
 
         // Unsafe file on main domain
         if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
             return (
                 [(header::CACHE_CONTROL, "max-age=31536000")],
-                Redirect::permanent(&format!("//{}.{}/{}/{}", hash, state.options.domain, hash, path)),
+                Redirect::permanent(&format!("//{}.{}/{}/{}", hash, state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET).to_string())),
             ).into_response();
         }
     }
 
     // Redirect folder views back to the index
     if path.ends_with("/") {
-        return Redirect::permanent(&format!("/?url=/if-archive/{}", file_data.path)).into_response();
+        return Redirect::permanent(&format!("/?url=/if-archive/{}", utf8_percent_encode(&file_data.path, REDIRECT_FILE_SET).to_string())).into_response();
     }
 
     // Check the requested file is in the zip
@@ -402,11 +406,12 @@ async fn extract_file(
             let requested_path = UniCase::new(&path);
             for file in details.contents.keys() {
                 if UniCase::new(file) == requested_path {
+                    let encoded_file = utf8_percent_encode(&file, REDIRECT_FILE_SET).to_string();
                     if let Some(raw_query) = raw_query {
-                        return Redirect::temporary(&format!("/{}/{}?{}", hash, file, raw_query)).into_response();
+                        return Redirect::temporary(&format!("/{}/{}?{}", hash, encoded_file, raw_query)).into_response();
                     }
                     else {
-                        return Redirect::temporary(&format!("/{}/{}", hash, file)).into_response();
+                        return Redirect::temporary(&format!("/{}/{}", hash, encoded_file)).into_response();
                     }
                 }
             }
