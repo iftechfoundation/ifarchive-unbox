@@ -172,7 +172,7 @@ impl ZipFileInner {
         // Create a ZipFileInner
         let extension = Utf8Path::new(&file_data.path).extension().unwrap().to_lowercase();
         let (archive_type, mut zipfile) = match extension.as_str() {
-            "gz" => (ArchiveType::GZip, ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))),
+            "gz" | "tgz" => (ArchiveType::GZip, ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))),
             "z" => (ArchiveType::Lzw, ZipFileInner::TarGz(ZipFileTarGz (ZipFileInnerData::default()))),
             "zip" => (ArchiveType::Zip, ZipFileInner::Zip(ZipFileZip (ZipFileInnerData::default()))),
             _ => unreachable!()

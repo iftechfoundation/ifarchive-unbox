@@ -142,6 +142,13 @@ describe('Archive formats', () => {
         .expect(/fizmo-0\.6\.1\/src\/fizmo\/fizmo.c/)
     })
 
+    test('.tgz (inform.xml.tgz)', async () => {
+        await server.get('/?url=/if-archive/programming/editors/inform.xml.tgz')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/inform\.xml/)
+    })
+
     test('Normalised .tar.gz file paths (mansion-19.2.tar.gz)', async () => {
         await server.get('/?url=/if-archive/games/pc/mansion-19.2.tar.gz&json')
         .expect(200)
