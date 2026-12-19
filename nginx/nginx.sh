@@ -53,8 +53,27 @@ EOF
     fi
 fi
 
+CACHE_DIR="$DATA_DIR/nginx-cache"
+mkdir -p "$CACHE_DIR"
+rm -rf "$CACHE_DIR"/*
+
+if [ "$SUPPORT_BYPASS" = "true" ]; then
+    BYPASS="proxy_cache_bypass \$http_pragma;"
+fi
+
+PROXY="proxy_pass http://app:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_cache cache;
+        proxy_cache_key \$scheme://\$host\$request_uri;
+        proxy_cache_revalidate on;
+        $BYPASS
+        add_header X-Cache \$upstream_cache_status;"
+
 # Top domain server
 cat >> $CONF_FILE <<EOF
+proxy_cache_path $CACHE_DIR keys_zone=cache:${KEYS_SIZE:-50}m levels=1:2 use_temp_path=off max_size=${MAX_SIZE:-1000}m;
+
 server {
     $LISTEN
     $SERVER_NAME
@@ -62,46 +81,29 @@ server {
     $GZIP
 
     location / {
-        proxy_pass http://app:8080;
-        proxy_set_header Host \$host;
+        $PROXY
     }
 }
 EOF
 
 if [ -n "$DOMAIN" ] && [ "$SUBDOMAINS" = "true" ]; then
 
-CACHE_DIR="$DATA_DIR/nginx-cache"
-mkdir -p $CACHE_DIR
-rm -rf $CACHE_DIR/*
-
-if [ "$SUPPORT_BYPASS" = "true" ]; then
-    BYPASS="proxy_cache_bypass \$http_pragma;"
-fi
-
 # Subdomain server
 cat >> $CONF_FILE <<EOF
-
-proxy_cache_path $CACHE_DIR keys_zone=cache:${KEYS_SIZE}m levels=1:2 max_size=${MAX_SIZE}m;
 
 server {
     $LISTEN
     server_name *.${DOMAIN};
     $SSL
     $GZIP
-    proxy_cache cache;
-    proxy_cache_valid 301 308 365d;
-    proxy_cache_valid any 5m;
-    $BYPASS
 
     location / {
-        proxy_pass http://app:8080;
-        proxy_set_header Host \$host;
-        add_header X-Cache \$upstream_cache_status;
+        $PROXY
     }
 }
 EOF
 
-fi;
+fi
 
 # Log the contructed config file
 echo Constructed $CONF_FILE

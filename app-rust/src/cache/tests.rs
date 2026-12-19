@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use http::{Request, StatusCode, header::ETAG};
+use http::{Request, StatusCode, header::{CACHE_CONTROL, ETAG, HOST, IF_NONE_MATCH, LOCATION}};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::{Barrier, Notify};
@@ -83,6 +83,10 @@ struct TestUnboxer {
 
 impl TestUnboxer {
     async fn new() -> Self {
+        Self::with_subdomains(false).await
+    }
+
+    async fn with_subdomains(subdomains: bool) -> Self {
         let archive = Arc::new(MockArchive::default());
         archive.version.store(1, SeqCst);
         let server = Router::new()
@@ -97,6 +101,7 @@ impl TestUnboxer {
         let mut options = UnboxerOptions {
             archive_url: format!("{url}/"),
             domain: "localhost".into(),
+            subdomains,
             ..Default::default()
         };
         options.index.index_url = format!("{url}/Master-Index.xml");
@@ -115,10 +120,13 @@ impl TestUnboxer {
         Self { archive, client, options, data, cache, app }
     }
 
+    async fn get(&self, request: http::request::Builder) -> Response {
+        self.app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
+    }
+
     async fn story(&self) -> String {
         let uri = format!("/{}/story.txt", FileHash::from_path("0.zip"));
-        let request = Request::get(uri).body(Body::empty()).unwrap();
-        let response = self.app.clone().oneshot(request).await.unwrap();
+        let response = self.get(Request::get(uri)).await;
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
         String::from_utf8(bytes.to_vec()).unwrap()
@@ -144,6 +152,92 @@ async fn cache_zip() {
     assert_eq!(unboxer.story().await, "version 1");
     assert_eq!(unboxer.story().await, "version 1");
     assert_eq!(unboxer.archive.downloads.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn revalidate_evicted_zip() {
+    let unboxer = TestUnboxer::new().await;
+    let hash = FileHash::from_path("0.zip");
+    let index = "/?url=/if-archive/0.zip";
+    let story = format!("/{hash}/story.txt");
+    let versioned = format!("{story}?lastmod=1700000001");
+    let mut validators = Vec::new();
+    for (uri, age) in [(index, "max-age=1"), (&story, "max-age=1"), (&versioned, "max-age=31536000")] {
+        let response = unboxer.get(Request::get(uri)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CACHE_CONTROL], age);
+        validators.push((uri, age, response.headers()[ETAG].clone()));
+    }
+
+    // The archive index alone should suffice to answer all three requests.
+    unboxer.cache.clone().get(FileHash::from_path("1.zip")).await.unwrap();
+    assert!(unboxer.cache.cache.lock().unwrap().peek(&hash).is_none());
+    for (uri, age, etag) in &validators {
+        let response = unboxer.get(Request::get(*uri)
+            .header(IF_NONE_MATCH, etag)
+            .header(CACHE_CONTROL, "no-cache")).await;
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(response.headers()[ETAG], *etag);
+        assert_eq!(response.headers()[CACHE_CONTROL], *age);
+        assert!(to_bytes(response.into_body(), 0).await.unwrap().is_empty());
+    }
+    assert_eq!(unboxer.archive.downloads.load(SeqCst), 2);
+
+    unboxer.archive.version.store(2, SeqCst);
+    assert_eq!(unboxer.recheck().await, StatusCode::OK);
+    for (uri, _, etag) in validators {
+        let response = unboxer.get(Request::get(uri).header(IF_NONE_MATCH, &etag)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_ne!(response.headers()[ETAG], etag);
+    }
+    assert_eq!(unboxer.story().await, "version 2");
+    assert_eq!(unboxer.archive.downloads.load(SeqCst), 3);
+}
+
+#[tokio::test]
+async fn redirects_before_revalidation() {
+    let unboxer = TestUnboxer::with_subdomains(true).await;
+    let hash = FileHash::from_path("0.zip");
+    let story = format!("/{hash}/story.txt");
+    let response = unboxer.get(Request::get(&story).header(HOST, "localhost")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let etag = &response.headers()[ETAG];
+
+    let redirect = unboxer.get(Request::get(&story)
+        .header(HOST, format!("{hash}.localhost"))
+        .header(IF_NONE_MATCH, etag)).await;
+    assert_eq!(redirect.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(redirect.headers()[LOCATION], format!("//localhost{story}?lastmod=1700000001"));
+    assert_eq!(redirect.headers()[CACHE_CONTROL], "max-age=1");
+
+    let nested = unboxer.get(Request::get(&story).header(HOST, "double.subdomains.localhost")).await;
+    assert_eq!(nested.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(nested.headers()[CACHE_CONTROL], "max-age=31536000");
+
+    let index = unboxer.get(Request::get("/?url=/if-archive/0.zip")).await;
+    let open = unboxer.get(Request::get("/?url=/if-archive/0.zip&open=story.txt")
+        .header(IF_NONE_MATCH, &index.headers()[ETAG])).await;
+    assert_eq!(open.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(open.headers()[LOCATION], story);
+}
+
+#[tokio::test]
+async fn cache_control_defaults_and_overrides() {
+    let unboxer = TestUnboxer::new().await;
+    for (uri, status, age) in [
+        ("/", StatusCode::OK, "max-age=1"),
+        ("/status", StatusCode::OK, "private, no-cache, no-store"),
+        ("/?url=/if-archive/missing.zip", StatusCode::NOT_FOUND, "max-age=0"),
+        ("/?url=https://example.org/file.zip", StatusCode::BAD_REQUEST, "max-age=31536000"),
+    ] {
+        let response = unboxer.get(Request::get(uri)).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[CACHE_CONTROL], age);
+    }
+    unboxer.archive.fail_zip.store(true, SeqCst);
+    let response = unboxer.get(Request::get("/?url=/if-archive/0.zip")).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.headers()[CACHE_CONTROL], "max-age=0");
 }
 
 #[tokio::test]
