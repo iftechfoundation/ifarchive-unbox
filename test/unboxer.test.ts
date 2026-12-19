@@ -41,6 +41,15 @@ describe('Homepage and indexes', () => {
         .expect(/filfre\.exe/)
     })
 
+    test('Index trims spaces around URL', async () => {
+        await server.get('/?url=+https://www.ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip+')
+        .expect(200)
+        .expect('Cache-Control', 'max-age=300')
+        .expect('Content-Type', /html/)
+        .expect('ETag', /"\w+:\w+"/)
+        .expect(/filfre\.exe/)
+    })
+
     test('JSON (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json')
         .expect(200)

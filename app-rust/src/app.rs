@@ -103,6 +103,7 @@ async fn index(
             Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", err)).into_response(),
         }
     };
+    let url = url.as_str().trim().to_string();
 
     // Normalise URLs
     let url = percent_encoding::percent_decode_str(&url).decode_utf8_lossy();
@@ -161,7 +162,9 @@ async fn index(
     files.sort();
 
     // Open (redirect) to a specific file
-    if let Some(mut open) = query.open {
+    if let Some(open) = query.open {
+        let mut open = open.as_str().trim().to_string();
+
         // Check for the exact file path
         if files.contains(&open) {
             return Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(&open, REDIRECT_FILE_SET).to_string())).into_response();
@@ -209,6 +212,7 @@ async fn index(
     let file_pathbuf = Utf8PathBuf::from(&file_path);
     let base_filename = file_pathbuf.file_name().unwrap();
     if let Some(search) = query.search {
+        let search = search.as_str().trim().to_string();
         let search_regex = match Regex::new(&format!(r"(?i){}", regex::escape(&search))) {
             Ok(regex) => regex,
             Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
