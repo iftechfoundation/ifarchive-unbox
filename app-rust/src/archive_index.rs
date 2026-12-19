@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ahash::{AHashMap, AHashSet};
+use camino::{Utf8Path, Utf8PathBuf};
 use reqwest::Client;
 use reqwest::header::ETAG;
 use serde::Deserialize;
@@ -24,9 +25,6 @@ use tokio::sync::RwLock;
 
 use super::*;
 
-const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
-const INDEX_XML_PATH: &str = "data/Master-Index.xml";
-
 pub type ArchiveIndexShared = Arc<RwLock<ArchiveIndex>>;
 
 #[derive(Default)]
@@ -34,6 +32,8 @@ pub struct ArchiveIndex {
     client: Client,
     etag: String,
     index_url: String,
+    xml_path: Utf8PathBuf,
+    etag_path: Utf8PathBuf,
 
     pub blocked_files: AHashSet<FileHash>,
     pub hash_to_file: AHashMap<FileHash, ArchiveIndexFileData>,
@@ -49,17 +49,21 @@ pub struct ArchiveIndexFileData {
 }
 
 impl ArchiveIndex {
-    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<ArchiveIndexShared, Box<dyn Error>> {
+    pub async fn new(client: &Client, options: &UnboxerOptions, data_dir: &Utf8Path) -> Result<ArchiveIndexShared, Box<dyn Error>> {
+        let xml_path = data_dir.join("Master-Index.xml");
+        let etag_path = data_dir.join("archive-etag.txt");
         let mut etag: String = String::new();
 
         // Check if we have a saved copy of the index, and if it's out of date
-        if fs::try_exists(INDEX_XML_PATH).await? && fs::try_exists(INDEX_ETAG_PATH).await? {
-            etag = fs::read_to_string(INDEX_ETAG_PATH).await?;
+        if fs::try_exists(&xml_path).await? && fs::try_exists(&etag_path).await? {
+            etag = fs::read_to_string(&etag_path).await?;
         }
 
         let mut index = ArchiveIndex {
             client: client.clone(),
             etag,
+            xml_path,
+            etag_path,
             index_url: options.index.index_url.clone(),
             ..Default::default()
         };
@@ -96,10 +100,10 @@ impl ArchiveIndex {
         if etag_changed {
             self.etag = new_etag.to_string();
             println!("ArchiveIndex: Master-Index.xml has changed! Updating the index");
-            download_to_file(&self.client, &self.index_url, INDEX_XML_PATH).await?;
+            download_to_file(&self.client, &self.index_url, self.xml_path.as_str()).await?;
 
             // Write the etag file too
-            fs::write(INDEX_ETAG_PATH, new_etag).await?;
+            fs::write(&self.etag_path, new_etag).await?;
         }
 
         // Update the index
@@ -152,7 +156,7 @@ impl ArchiveIndex {
         }
 
         // Just read the XML into memory. It's only ~15MB
-        let xml_data = fs::read_to_string(INDEX_XML_PATH).await?;
+        let xml_data = fs::read_to_string(&self.xml_path).await?;
         let parsed_data: MasterIndex = quick_xml::de::from_str(&xml_data)?;
 
         self.blocked_files.clear();
