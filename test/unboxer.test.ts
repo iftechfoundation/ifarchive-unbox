@@ -135,6 +135,20 @@ describe('Archive formats', () => {
         .expect(/about/)
     })
 
+    test('.zip Implode method (adv350de.zip/TEXT.TXT)', async () => {
+        await server.get('/2henxb723r/TEXT.TXT')
+        .expect(200)
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|UTF-8|windows-1252)$/)
+        .expect(/1,YOU ARE STANDING AT THE END OF A ROAD BEFORE A SMALL BRICK BUILDING\./)
+    })
+
+    test('.zip Shrink method (adv350de.zip/YES.FOR)', async () => {
+        await server.get('/2henxb723r/YES.FOR')
+        .expect(200)
+        .expect('Content-Type', /text\/x-fortran; charset=(us-ascii|UTF-8|windows-1252)$/)
+        .expect(/C  CALL YESX \(BELOW\) WITH MESSAGES FROM SECTION 6\./)
+    })
+
     test('.tar.gz (fizmo-0.6.1.tar.gz)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz')
         .expect(200)
