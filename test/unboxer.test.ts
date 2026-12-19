@@ -81,6 +81,14 @@ describe('Homepage and indexes', () => {
         .expect(/<link rel="canonical" href="\/\/localhost\/\?url=\/if-archive\/games\/source\/inform\/eliza\.zip">/)
         .expect(/Contents of <a href="https:\/\/ifarchive.org\/if-archive\/games\/source\/inform\/eliza\.zip">games\/source\/inform\/eliza\.zip<\/a>/)
     })
+
+    test('Index handles symlinked folders (filfre.zip)', async () => {
+        await server.get('/?url=/if-archive/interpreters-infocom-zcode/filfre/filfre.zip')
+        .expect(200)
+        .expect('Content-Type', /html/)
+        .expect(/<link rel="canonical" href="\/\/localhost\/\?url=\/if-archive\/infocom\/interpreters\/filfre\/filfre\.zip">/)
+        .expect(/Contents of <a href="https:\/\/ifarchive\.org\/if-archive\/infocom\/interpreters\/filfre\/filfre\.zip">infocom\/interpreters\/filfre\/filfre\.zip<\/a>/)
+    })
 })
 
 describe('Search and open', () => {

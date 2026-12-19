@@ -126,7 +126,7 @@ async fn index(
         let index = state.archive_index.read().await;
         for (src, dest) in &index.symlinked_dirs {
             if file_path.starts_with(src) {
-                let _ = file_path.replace(src, dest);
+                file_path = file_path.replace(src, dest);
                 break;
             }
         }
