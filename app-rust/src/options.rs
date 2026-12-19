@@ -19,6 +19,8 @@ const OPTIONS_JSON_PATH: &str = "data/options.json";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct UnboxerOptions {
+    #[serde(default = "default_archive_url")]
+    pub archive_url: String,
     #[serde(default)]
     pub cache: UnboxerOptionsCache,
     pub domain: String,
@@ -67,4 +69,8 @@ pub fn load_options_from_file() -> Result<UnboxerOptions, Box<dyn Error>> {
     let reader = BufReader::new(file);
     let options = serde_json::from_reader(reader)?;
     Ok(options)
+}
+
+fn default_archive_url() -> String {
+    String::from("https://ifarchive.org/")
 }

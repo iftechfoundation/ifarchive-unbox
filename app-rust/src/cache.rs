@@ -41,7 +41,6 @@ use zip::unstable::read::ZipIterable;
 
 use super::*;
 
-const ARCHIVE_URL: &str = "https://ifarchive.org/if-archive/";
 const BUFFER_SIZE: usize = 32768;
 const CACHE_FOLDER: &str = "data/cache/";
 
@@ -57,6 +56,7 @@ pub type ZipCacheShared = Arc<ZipCache>;
 
 pub struct ZipCache {
     archive_index: ArchiveIndexShared,
+    archive_url: String,
     client: Client,
 
     cache: Mutex<CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>>,
@@ -72,6 +72,7 @@ impl ZipCache {
 
         let cache = Self {
             archive_index: archive_index.clone(),
+            archive_url: options.archive_url.clone(),
             cache: Mutex::new(CLruCache::with_config(
                 CLruCacheConfig::new(NonZeroUsize::new(options.cache.max_size).unwrap())
                 .with_hasher(RandomState::new())
@@ -112,7 +113,7 @@ impl ZipCache {
         // Get data for this hash
         let file_data = self.archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
-        let url = format!("{}{}", ARCHIVE_URL, file_data.path);
+        let url = format!("{}if-archive/{}", self.archive_url, file_data.path);
         let path = format!("{}{}", CACHE_FOLDER, hash);
         download_to_file(&self.client, &url, &path).await?;
 

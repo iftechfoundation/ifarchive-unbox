@@ -3,7 +3,7 @@
         {{#if start_html}}<form class="StartForm" action="{{>url file=start_html}}">
             <button class="Button StartButton" type="submit">Open {{start_html}}</button>
         </form>{{/if}}
-        <h2>{{label}} <a href="https://ifarchive.org/if-archive/{{path}}">{{path}}</a></h2>
+        <h2>{{label}} <a href="{{archive_url}}if-archive/{{path}}">{{path}}</a></h2>
         {{#if (len files)}}
             <div class="ListBox">
                 <ul>{{#each files as |file|}}

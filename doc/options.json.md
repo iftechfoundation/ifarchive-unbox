@@ -6,6 +6,7 @@ Here are all the options you can set in data/options.json
 ```json
 {
     "archive_domain": "ifarchive.org",
+    "archive_url": "https://ifarchive.org/",
     "cache": {
         "max_buffer": 20000000,
         "max_entries": 1000,
@@ -40,6 +41,7 @@ Here are all the options you can set in data/options.json
 ```
 
 - archive_domain: (str) domain of the IF Archive to use for downloading files
+- archive_url: (str) Base URL of the IF Archive to use for downloading files
 - cache: options for the app's cache
   - max_buffer: (int bytes) buffer size to use when extracting to RAM
   - max_entries: (int) number of zip files to cache
