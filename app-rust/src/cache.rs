@@ -453,3 +453,6 @@ impl DerefMut for ZipFileZip {
         &mut self.0
     }
 }
+
+#[cfg(test)]
+mod tests;
