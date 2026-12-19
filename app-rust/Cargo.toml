@@ -43,3 +43,7 @@ tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["compression-full", "cors"] }
 unicase = "2.10.0"
 zip = { version = "=9.10.0", features = ["legacy-zip"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
