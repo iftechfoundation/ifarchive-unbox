@@ -21,7 +21,7 @@ use ahash::{AHashMap, RandomState};
 use async_compression::tokio::bufread::GzipDecoder;
 use async_tar::{Archive, Entry};
 use axum::body::Body;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use clru::{CLruCache, CLruCacheConfig, WeightScale};
 use enum_dispatch::enum_dispatch;
@@ -42,7 +42,6 @@ use zip::unstable::read::ZipIterable;
 use super::*;
 
 const BUFFER_SIZE: usize = 32768;
-const CACHE_FOLDER: &str = "data/cache/";
 
 #[derive(Debug, Default)]
 enum ArchiveType {
@@ -55,6 +54,7 @@ enum ArchiveType {
 pub type ZipCacheShared = Arc<ZipCache>;
 
 pub struct ZipCache {
+    folder: Utf8PathBuf,
     archive_index: ArchiveIndexShared,
     archive_url: String,
     client: Client,
@@ -65,12 +65,17 @@ pub struct ZipCache {
 type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
 
 impl ZipCache {
-    pub async fn new(archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions) -> Result<ZipCacheShared, Box<dyn Error>> {
+    pub async fn new(
+        archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions,
+        data_dir: &Utf8Path,
+    ) -> Result<ZipCacheShared, Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
-        let _ = fs::remove_dir_all(CACHE_FOLDER).await;
-        fs::create_dir(CACHE_FOLDER).await?;
+        let folder = data_dir.join("cache");
+        let _ = fs::remove_dir_all(&folder).await;
+        fs::create_dir(&folder).await?;
 
         let cache = Self {
+            folder,
             archive_index: archive_index.clone(),
             archive_url: options.archive_url.clone(),
             cache: Mutex::new(CLruCache::with_config(
@@ -114,11 +119,11 @@ impl ZipCache {
         let file_data = self.archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
         let url = format!("{}if-archive/{}", self.archive_url, file_data.path);
-        let path = format!("{}{}", CACHE_FOLDER, hash);
-        download_to_file(&self.client, &url, &path).await?;
+        let path = self.folder.join(hash.to_string());
+        download_to_file(&self.client, &url, path.as_str()).await?;
 
         // Create a ZipFileInner, which will handle processing the downloaded file
-        let zipfile = ZipFileInner::new(file_data, &path).await?;
+        let zipfile = ZipFileInner::new(file_data, path.as_str()).await?;
 
         // Add this zipfile into the cache
         let zipfile = Arc::new(zipfile);
