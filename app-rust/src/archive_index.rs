@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use ahash::{AHashMap, AHashSet};
 use reqwest::Client;
@@ -45,7 +45,7 @@ pub struct ArchiveIndex {
 pub struct ArchiveIndexFileData {
     pub hash: FileHash,
     pub path: String,
-    pub timestamp: SystemTime,
+    pub timestamp: u64,
 }
 
 impl ArchiveIndex {
@@ -190,7 +190,7 @@ impl ArchiveIndex {
                 let file_data = ArchiveIndexFileData {
                     hash,
                     path: file_path.to_string(),
-                    timestamp: UNIX_EPOCH + Duration::from_secs(file.rawdate.expect("file has no rawdate")),
+                    timestamp: file.rawdate.expect("file has no rawdate"),
                 };
                 self.hash_to_file.insert(hash, file_data.clone());
                 self.path_to_hash.insert(file_path.to_string(), file_data);

@@ -20,9 +20,6 @@ setup({
 const server = request('http://localhost:80')
 const sherlock_server = request('http://23trpo9d1a.localhost:80')
 
-const filfre_html_last_modified = new Date('2013-01-24Z11:07:52').toUTCString()
-const filfre_html_last_modified_stale = new Date('2013-01-20Z').toUTCString()
-
 describe('Homepage and indexes', () => {
     test('/', async () => {
         await server.get('/')
@@ -39,7 +36,7 @@ describe('Homepage and indexes', () => {
         .expect(200)
         .expect('Cache-Control', 'max-age=300')
         .expect('Content-Type', /html/)
-        .expect('Last-Modified', filfre_html_last_modified)
+        .expect('ETag', /"\w+:\w+"/)
         .expect(/filfre\.exe/)
     })
 
@@ -133,7 +130,7 @@ describe('Archive formats', () => {
         .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
-        .expect('Last-Modified', filfre_html_last_modified)
+        .expect('ETag', /"\w+:\w+"/)
         .expect(/about/)
     })
 
@@ -239,29 +236,31 @@ describe('File types and unicode', () => {
     })
 })
 
-describe('Last-Modified/If-Modified-Since', () => {
-    test('filfre.zip current', async () => {
-        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
-        .set('If-Modified-Since', filfre_html_last_modified)
-        .expect(304)
-    })
+describe('ETag/If-None-Match', () => {
+    test('Index page', async () => {
+        const etag = (await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip'))
+            .headers['etag']
 
-    test('filfre.zip stale', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
-        .set('If-Modified-Since', filfre_html_last_modified_stale)
+        .set('If-None-Match', etag)
+        .expect(304)
+
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
+        .set('If-None-Match', '"0:0"')
         .expect('Cache-Control', 'max-age=300')
         .expect(200)
     })
 
-    test('filfre.zip/helpers.ini current', async () => {
-        await server.get('/0ia9p4q5q4/helpers.ini')
-        .set('If-Modified-Since', filfre_html_last_modified)
-        .expect(304)
-    })
+    test('File extraction', async () => {
+        const etag = (await server.get('/0ia9p4q5q4/helpers.ini'))
+            .headers['etag']
 
-    test('filfre.zip/helpers.ini stale', async () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
-        .set('If-Modified-Since', filfre_html_last_modified_stale)
+        .set('If-None-Match', etag)
+        .expect(304)
+
+        await server.get('/0ia9p4q5q4/helpers.ini')
+        .set('If-None-Match', '"0:0"')
         .expect('Cache-Control', 'max-age=300')
         .expect(200)
     })

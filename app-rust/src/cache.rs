@@ -180,11 +180,8 @@ impl ZipFileInner {
         zipfile.archive_type = archive_type;
         zipfile.path = path.to_string();
 
-        // Update the file's date
-        let file = File::open(path).await?;
-        file.set_modified(file_data.timestamp).await?;
-
         // Set the file's length
+        let file = File::open(path).await?;
         zipfile.length = file.metadata().await?.len();
 
         // Fill in the contents

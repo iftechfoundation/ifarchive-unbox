@@ -11,7 +11,6 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use core::str::FromStr;
 use std::sync::{Arc, LazyLock};
-use std::time::SystemTime;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, RawQuery, State};
@@ -30,6 +29,10 @@ use tower_http::{compression, cors};
 use unicase::UniCase;
 
 use super::*;
+
+// We'll use these constants to generate ETags, so that caches can be invalidated if we change how things are output
+const INDEX_VERSION: u32 = 1;
+const EXTRACT_VERSION: u32 = 1;
 
 /** A HTML file */
 pub static HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.html?$").unwrap());
@@ -136,11 +139,11 @@ async fn index(
     // Update file_path in case it's a symlinked file
     file_path = file_data.path;
 
-    // Check the If-Modified-Since header
-    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
-        && let Ok(request_date) = request_date.to_str()
-        && let Ok(date) = httpdate::parse_http_date(request_date)
-        && date == file_data.timestamp
+    // Check the If-None-Match header
+    let etag = format!("\"{:x}:{:x}\"", INDEX_VERSION, file_data.timestamp);
+    if let Some(request_etag) = request.headers().get(header::IF_NONE_MATCH)
+        && let Ok(request_etag) = request_etag.to_str()
+        && request_etag == etag
     {
         return StatusCode::NOT_MODIFIED.into_response();
     }
@@ -196,7 +199,7 @@ async fn index(
     // Send the Last-Modified header
     let response = Response::builder()
         .status(StatusCode::OK)
-        .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
+        .header(header::ETAG, etag);
 
     // Search for files
     let file_pathbuf = Utf8PathBuf::from(&file_path);
@@ -345,11 +348,11 @@ async fn extract_file(
         file_data.clone()
     };
 
-    // Check the If-Modified-Since header
-    if let Some(request_date) = request.headers().get(header::IF_MODIFIED_SINCE)
-        && let Ok(request_date) = request_date.to_str()
-        && let Ok(date) = httpdate::parse_http_date(request_date)
-        && date == file_data.timestamp
+    // Check the If-None-Match header
+    let etag = format!("\"{:x}:{:x}\"", EXTRACT_VERSION, file_data.timestamp);
+    if let Some(request_etag) = request.headers().get(header::IF_NONE_MATCH)
+        && let Ok(request_etag) = request_etag.to_str()
+        && request_etag == etag
     {
         return StatusCode::NOT_MODIFIED.into_response();
     }
@@ -370,7 +373,7 @@ async fn extract_file(
 
         // Safe file on subdomain
         if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
-            return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, path, file_data.timestamp.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs())).into_response();
+            return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, path, file_data.timestamp)).into_response();
         }
 
         // Unsafe file on main domain
@@ -414,7 +417,7 @@ async fn extract_file(
     // Send the Last-Modified header
     let mut response = Response::builder()
         .status(StatusCode::OK)
-        .header(header::LAST_MODIFIED, httpdate::fmt_http_date(file_data.timestamp));
+        .header(header::ETAG, etag);
 
     // lastmod caching
     if let Some(lastmod) = query.lastmod && !lastmod.is_empty() {
