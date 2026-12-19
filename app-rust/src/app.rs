@@ -443,7 +443,7 @@ async fn extract_file(
 
         // For HTML, check for a <meta charset>
         if mime == "text/html" {
-            let header = details.get_file_vec(id, 1024).await?;
+            let header = details.get_file_vec(id, 4096).await?;
             if let Ok(header_text) = std::str::from_utf8(&header) && let Some(captures) = META_CHARSET.captures(header_text) {
                 return Ok((mime, Some(captures.get(1).unwrap().as_str().to_string())));
             }

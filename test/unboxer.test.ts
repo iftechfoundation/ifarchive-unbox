@@ -18,7 +18,8 @@ setup({
 })
 
 const server = request('http://localhost:80')
-const sherlock_server = request('http://23trpo9d1a.localhost:80')
+// It doesn't actually matter which subdomain we use, so we can use the same one for different zips
+const subdomain_server = request('http://23trpo9d1a.localhost:80')
 
 describe('Homepage and indexes', () => {
     test('/', async () => {
@@ -129,7 +130,7 @@ describe('Archive formats', () => {
         .expect('Access-Control-Allow-Origin', '*')
         .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|UTF-8|windows-1252)$/)
         .expect('ETag', /"\w+:\w+"/)
         .expect(/about/)
     })
@@ -156,7 +157,7 @@ describe('Archive formats', () => {
         await server.get('/07cf36hsc8/fizmo-0.6.1/README.txt')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|UTF-8|windows-1252)$/)
         .expect(/Fizmo is a Z-Machine interpreter \("Fizmo Interprets Z-Machine Opcodes"\)/)
     })
 
@@ -171,7 +172,7 @@ describe('Archive formats', () => {
         await server.get('/0ec66tdek2/README')
         .expect(200)
         .expect('Content-Encoding', /gzip/)
-        .expect('Content-Type', /text\/plain; charset=(us-ascii|windows-1252)$/)
+        .expect('Content-Type', /text\/plain; charset=(us-ascii|UTF-8|windows-1252)$/)
         .expect(/sciibin  - view and extract from binscii files/)
     })
 })
@@ -227,7 +228,14 @@ describe('File types and unicode', () => {
         .expect(/Варианты Прохождения\.txt/)
     })
 
-    test('Unicode file content', async () => {
+    test('UTF-8 file content', async () => {
+        await subdomain_server.get('/2ko14bjbpt/Biblioteca.html')
+        .expect(200)
+        .expect('Content-Type', 'text/html; charset=UTF-8')
+        .expect(/El astronauta regresó y reprogramó la computadora/)
+    })
+
+    test('Non-UTF-8 file content', async () => {
         await server.get('/1uocvi9esl/Варианты%20Прохождения.txt')
         .expect(200)
         .expect('Content-Type', 'text/plain; charset=windows-1251')
@@ -281,7 +289,7 @@ describe('Subdomains and redirects', () => {
     })
 
     test('HTML file on subdomain (Sherlock.zip/SHERLOCK.HTM)', async () => {
-        await sherlock_server.get('/23trpo9d1a/SHERLOCK.HTM')
+        await subdomain_server.get('/23trpo9d1a/SHERLOCK.HTM')
         .expect(200)
         .expect('Cache-Control', 'max-age=300')
         .expect('Content-Encoding', /gzip/)
@@ -290,7 +298,7 @@ describe('Subdomains and redirects', () => {
     })
 
     test('Redirect safe file on subdomain to main domain', async () => {
-        await sherlock_server.get('/23trpo9d1a/SHERL101.JPG')
+        await subdomain_server.get('/23trpo9d1a/SHERL101.JPG')
         .expect([302, 307])
         .expect('Location', '//localhost/23trpo9d1a/SHERL101.JPG?lastmod=887000400')
     })

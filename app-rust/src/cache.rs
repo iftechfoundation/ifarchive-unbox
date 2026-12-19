@@ -195,7 +195,7 @@ impl ZipFileInner {
         let data = self.get_file_all(id).await?;
         let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
         detector.feed(&data, true);
-        let encoding = detector.guess(None, Utf8Detection::Deny);
+        let encoding = detector.guess(None, Utf8Detection::Allow);
         Ok((data, encoding.name().to_string()))
     }
 }
