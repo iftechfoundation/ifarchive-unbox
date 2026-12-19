@@ -66,6 +66,7 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCache, option
         templates: Arc::new(setup_templates()),
     };
 
+    let cache_control = header::HeaderValue::from_str(&format!("max-age={}", options.cache.max_age)).unwrap();
     Router::new()
         .route("/", get(index))
         .route("/", post(recheck_index))
@@ -79,7 +80,7 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCache, option
                     .allow_origin(cors::Any)
                 )
                 .layer(compression::CompressionLayer::new())
-                .layer(middleware::from_fn(unboxer_middleware))
+                .layer(middleware::from_fn_with_state(cache_control, unboxer_middleware))
         )
 }
 
@@ -146,11 +147,10 @@ async fn index(
 
     // Check the If-None-Match header
     let etag = format!("\"{:x}:{:x}\"", INDEX_VERSION, file_data.timestamp);
-    if let Some(request_etag) = request.headers().get(header::IF_NONE_MATCH)
-        && let Ok(request_etag) = request_etag.to_str()
-        && request_etag == etag
+    if query.open.is_none()
+        && request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag)
     {
-        return StatusCode::NOT_MODIFIED.into_response();
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
     }
 
     // Get details about this zip file from the cache (downloading it if needed)
@@ -203,7 +203,7 @@ async fn index(
         return (StatusCode::NOT_FOUND, "No matching file").into_response();
     }
 
-    // Send the Last-Modified header
+    // Send the ETag used for revalidation
     let response = Response::builder()
         .status(StatusCode::OK)
         .header(header::ETAG, etag);
@@ -356,31 +356,19 @@ async fn extract_file(
         file_data.clone()
     };
 
-    // Check the If-None-Match header
-    let etag = format!("\"{:x}:{:x}\"", EXTRACT_VERSION, file_data.timestamp);
-    if let Some(request_etag) = request.headers().get(header::IF_NONE_MATCH)
-        && let Ok(request_etag) = request_etag.to_str()
-        && request_etag == etag
-    {
-        return StatusCode::NOT_MODIFIED.into_response();
-    }
-
     // Redirect domain if required
     if state.options.subdomains && let Some(authority) = request.headers().get(header::HOST).cloned() {
         let authority = Authority::from_maybe_shared(authority).expect("bad Host header");
-        let domain  = authority.host();
-        let subdomains: Vec<&str> = domain.split(".").collect();
-        let subdomain_hash = FileHash::from_str(subdomains[0]).unwrap();
-        let subdomains_count = subdomains.len() - state.subdomains_count;
-
-        // Too many subdomains
-        // Nginx's caching seems to be combining different domains, making this not worth doing
-        /*if subdomains_count > 1 {
+        let domain = authority.host();
+        let subdomains_count = domain.split('.').count().saturating_sub(state.subdomains_count);
+        if subdomains_count > 1 {
             return error_cache_year(StatusCode::BAD_REQUEST, "Too many subdomains").into_response();
-        }*/
+        }
 
         // Safe file on subdomain
-        if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path) && !ALLOWED_SUBDOMAINS.contains(&subdomain_hash) {
+        if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path)
+            && !FileHash::from_str(domain.split('.').next().unwrap()).is_ok_and(|hash| ALLOWED_SUBDOMAINS.contains(&hash))
+        {
             return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET), file_data.timestamp)).into_response();
         }
 
@@ -396,6 +384,16 @@ async fn extract_file(
     // Redirect folder views back to the index
     if path.ends_with("/") {
         return Redirect::permanent(&format!("/?url=/if-archive/{}", utf8_percent_encode(&file_data.path, REDIRECT_FILE_SET))).into_response();
+    }
+
+    // Revalidate before opening the archive, but only after domain and folder redirects.
+    let etag = format!("\"{:x}:{:x}\"", EXTRACT_VERSION, file_data.timestamp);
+    let mut response = Response::builder().header(header::ETAG, &etag);
+    if let Some(lastmod) = query.lastmod && !lastmod.is_empty() {
+        response = response.header(header::CACHE_CONTROL, "max-age=31536000");
+    }
+    if request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag) {
+        return response.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap();
     }
 
     // Check the requested file is in the zip
@@ -422,16 +420,6 @@ async fn extract_file(
             return (StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response();
         },
     };
-
-    // Send the Last-Modified header
-    let mut response = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::ETAG, etag);
-
-    // lastmod caching
-    if let Some(lastmod) = query.lastmod && !lastmod.is_empty() {
-        response = response.header(header::CACHE_CONTROL, "max-age=31536000");
-    }
 
     // Type detection
     async fn identify_mime_type(details: &ZipFile, path: &str, id: usize) -> Result<(String, Option<String>), UnboxerError> {
@@ -564,16 +552,17 @@ fn error_cache_year(status: StatusCode, message: &'static str) -> impl IntoRespo
     )
 }
 
-async fn unboxer_middleware(request: axum::extract::Request, next: middleware::Next) -> Response {
+async fn unboxer_middleware(
+    State(cache_control): State<header::HeaderValue>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
     let mut response = next.run(request).await;
-
-    // Add a Cache-Control header to any response without one
-    if response.status() < StatusCode::INTERNAL_SERVER_ERROR {
-        let headers = response.headers_mut();
-        if !headers.contains_key(header::CACHE_CONTROL) {
-            headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_str("max-age=300").unwrap());
-        }
-    }
-
+    let default_age = if response.status().is_server_error() {
+        header::HeaderValue::from_static("max-age=0")
+    } else {
+        cache_control
+    };
+    response.headers_mut().entry(header::CACHE_CONTROL).or_insert(default_age);
     response
 }

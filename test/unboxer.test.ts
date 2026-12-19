@@ -9,6 +9,8 @@ setup({
     cache: {
         // This size is carefully calibrated for the cache eviction test
         max_size: 4200000,
+        // Exercise nginx expiry without waiting five minutes per test.
+        max_age: 1,
     },
     domain: 'localhost',
     index: {
@@ -20,6 +22,9 @@ setup({
 })
 
 const server = request('http://localhost:80')
+// Nginx can answer conditional requests itself. Exercise the app directly too.
+const app = request('http://127.0.0.1:18080')
+const appGet = (path: string, host = 'localhost') => app.get(path).set('Host', host)
 // It doesn't actually matter which subdomain we use, so we can use the same one for different zips
 const subdomain_server = request('http://23trpo9d1a.localhost:80')
 const mock_ifarchive_server = request('http://localhost:81')
@@ -29,7 +34,7 @@ describe('Homepage and indexes', () => {
         await server.get('/')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /html/)
         .expect(/IF Archive Unboxing Service/)
@@ -38,7 +43,7 @@ describe('Homepage and indexes', () => {
     test('.zip (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Type', /html/)
         .expect('ETag', /"\w+:\w+"/)
         .expect(/filfre\.exe/)
@@ -47,7 +52,7 @@ describe('Homepage and indexes', () => {
     test('Index trims spaces around URL', async () => {
         await server.get('/?url=+https://www.ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip+')
         .expect(200)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Type', /html/)
         .expect('ETag', /"\w+:\w+"/)
         .expect(/filfre\.exe/)
@@ -56,7 +61,7 @@ describe('Homepage and indexes', () => {
     test('JSON (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json')
         .expect(200)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Type', /json/)
         .expect({
             files: ["Filfre.html", "bass.dll", "beyzork.fon", "filfre.exe", "filfre.ico", "helpers.ini",
@@ -105,7 +110,7 @@ describe('Search and open', () => {
     test('Search .zip (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode')
         .expect(200)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect(/Files matching unicode in/)
         .expect(/unicode1\.dat/)
         .expect(/See all files/)
@@ -124,7 +129,7 @@ describe('Search and open', () => {
     test('Open exact file name (filfre.zip/helpers.ini)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=helpers.ini')
         .expect([301, 308])
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Location', '/0ia9p4q5q4/helpers.ini')
     })
 
@@ -154,7 +159,7 @@ describe('Archive formats', () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/plain; charset=(us-ascii|UTF-8|windows-1252)$/)
         .expect('ETag', /"\w+:\w+"/)
@@ -243,7 +248,7 @@ describe('File types and unicode', () => {
         await server.get('/2jxm5epanu/Nightfall.gblorb')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', 'application/x-blorb;profile="glulx"')
     })
@@ -302,7 +307,7 @@ describe('ETag/If-None-Match', () => {
 
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .set('If-None-Match', '"0:0"')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect(200)
     })
 
@@ -316,8 +321,114 @@ describe('ETag/If-None-Match', () => {
 
         await server.get('/0ia9p4q5q4/helpers.ini')
         .set('If-None-Match', '"0:0"')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect(200)
+    })
+})
+
+describe('Conditional requests directly to the app', () => {
+    const index = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip'
+    const file = '/0ia9p4q5q4/helpers.ini'
+
+    test.each([
+        [index, 'max-age=1'],
+        [file, 'max-age=1'],
+        [file + '?lastmod=1359025672', 'max-age=31536000'],
+    ])('Preserves the ETag and cache lifetime on 304 for %s', async (path, cacheControl) => {
+        const {headers} = await appGet(path).expect(200).expect('Cache-Control', cacheControl)
+        await appGet(path)
+        .set('If-None-Match', headers.etag)
+        .set('Cache-Control', 'no-cache')
+        .expect(304)
+        .expect('ETag', headers.etag)
+        .expect('Cache-Control', cacheControl)
+        .expect('')
+
+        await appGet(path).set('If-None-Match', '"0:0"').expect(200).expect('ETag', headers.etag)
+    })
+
+    test('Opening a file takes precedence over a matching index ETag', async () => {
+        const {headers} = await appGet(index).expect(200)
+        await appGet(index + '&open=helpers.ini')
+        .set('If-None-Match', headers.etag)
+        .expect(308)
+        .expect('Location', file)
+    })
+
+    test('Domain and folder redirects take precedence over a matching file ETag', async () => {
+        const {headers} = await appGet(file).expect(200)
+        await appGet(file, '0ia9p4q5q4.localhost')
+        .set('If-None-Match', headers.etag)
+        .expect(307)
+        .expect('Location', '//localhost' + file + '?lastmod=1359025672')
+        .expect('Cache-Control', 'max-age=1')
+
+        await appGet('/0ia9p4q5q4/folder/')
+        .set('If-None-Match', headers.etag)
+        .expect(308)
+        .expect('Location', index)
+    })
+
+    test('Failed archive downloads have zero cache lifetime', async () => {
+        await mock_ifarchive_server.get('/configure?op=internal_server_error&val=1').expect(200)
+        try {
+            await appGet('/?url=/if-archive/games/twine/russian/Nigahiga.zip')
+            .expect(500)
+            .expect('Cache-Control', 'max-age=0')
+        } finally {
+            await mock_ifarchive_server.get('/configure?op=internal_server_error&val=0').expect(200)
+        }
+    })
+})
+
+describe('Nginx caching', () => {
+    test('Revalidates expired indexes and subdomain files when clients request no-cache', async () => {
+        const index = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&cache-test'
+        const html = '/23trpo9d1a/SHERLOCK.HTM?cache-test'
+        const {headers} = await server.get(index).expect(200)
+        await server.get(html).expect(308)
+        await subdomain_server.get(html).expect(200)
+
+        // Evict Filfre and Sherlock from the app while nginx still has their responses.
+        await server.get('/?url=/if-archive/games/twine/esthers.zip&cache-test').expect(200)
+        await server.get('/?url=/if-archive/games/twine/empyreum.zip&cache-test').expect(200)
+        const cached = fs.readdirSync('data/cache/')
+        assert(!cached.some(file => file.startsWith('0ia9p4q5q4') || file.startsWith('23trpo9d1a')))
+
+        // Nginx measures freshness in whole seconds.
+        await new Promise(resolve => setTimeout(resolve, 2500))
+
+        await server.get(index)
+        .set('If-None-Match', headers.etag)
+        .set('Pragma', 'no-cache')
+        .set('Cache-Control', 'no-cache')
+        .expect(304)
+        .expect('X-Cache', 'REVALIDATED')
+        .expect('ETag', headers.etag)
+
+        await subdomain_server.get(html)
+        .set('Cache-Control', 'no-cache')
+        .expect(200)
+        .expect('X-Cache', 'REVALIDATED')
+        .expect(/Sherlock by Melbourne House/)
+
+        await server.get(html).expect(308).expect('X-Cache', 'HIT')
+        assert.sameMembers(fs.readdirSync('data/cache/'), cached, 'Revalidation downloaded an archive')
+    }, 15000)
+
+    test('Always fetches live status from the app', async () => {
+        await server.get('/status').expect(200).expect('X-Cache', 'MISS')
+        await server.get('/status').expect(200).expect('X-Cache', 'MISS')
+    })
+
+    test('Serves versioned files from cache and keeps unversioned URLs separate', async () => {
+        const path = '/23trpo9d1a/SHERL101.JPG'
+        const versioned = path + '?lastmod=887000400'
+        const {headers} = await server.get(versioned).expect(200)
+        await server.get(versioned).set('If-None-Match', headers.etag)
+        .expect(304)
+        .expect('X-Cache', 'HIT')
+        await server.get(path).expect(200).expect('Cache-Control', 'max-age=1')
     })
 })
 
@@ -351,7 +462,7 @@ describe('Subdomains and redirects', () => {
     test('HTML file on subdomain (Sherlock.zip/SHERLOCK.HTM)', async () => {
         await subdomain_server.get('/23trpo9d1a/SHERLOCK.HTM')
         .expect(200)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/html/)
         .expect(/Sherlock by Melbourne House/)
@@ -418,9 +529,13 @@ describe('Status and updating the archive index', () => {
             return downloaded_files
         }
 
-        // Download both files and check they're both in the cache
-        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip').expect(200)
-        await server.get('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz').expect(200)
+        // Use fresh nginx cache keys so both downloads reach the app.
+        const filfre = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&update-test'
+        const fizmo = '/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz&update-test'
+        const {headers} = await server.get(filfre).expect(200)
+        const file = '/0ia9p4q5q4/helpers.ini'
+        const original = await appGet(file).expect(200)
+        await server.get(fizmo).expect(200)
         assert(check_cache_files() === 2, 'Filfre and Fizmo were not downloaded')
 
         // Update the index
@@ -431,7 +546,20 @@ describe('Status and updating the archive index', () => {
 
         // Check the file cache again
         assert(check_cache_files() === 0, 'Filfre and Fizmo were not deleted')
-    })
+
+        const refreshed = await appGet(file).set('If-None-Match', original.headers.etag)
+        .expect(200)
+        .expect(/about/)
+        assert(refreshed.headers.etag && refreshed.headers.etag !== original.headers.etag)
+
+        // Once stale, nginx must replace the changed index and stop serving the removed one.
+        await new Promise(resolve => setTimeout(resolve, 2500))
+        const updated = await server.get(filfre).set('If-None-Match', headers.etag)
+        .expect(200)
+        .expect('X-Cache', 'EXPIRED')
+        assert(updated.headers.etag && updated.headers.etag !== headers.etag)
+        await server.get(fizmo).expect(404)
+    }, 15000)
 })
 
 describe('Cache eviction', () => {
@@ -461,7 +589,7 @@ describe('Errors', () => {
     test('Non existent archive', async () => {
         await server.get('/?url=/if-archive/fake/file.zip')
         .expect(404)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect(/Unknown file/)
     })
 
@@ -479,7 +607,7 @@ describe('Errors', () => {
 
     test('Extract non existent file (filfre.zip/README)', async () => {
         await server.get('/0ia9p4q5q4/README')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect(404)
     })
 
@@ -488,12 +616,11 @@ describe('Errors', () => {
         .expect(404)
     })
 
-    // Nginx's caching seems to be combining different domains, making this not worth doing
-    /*test('Too many subdomains', async () => {
+    test('Too many subdomains', async () => {
         await request('http://double.subdomains.localhost:80').get('/23trpo9d1a/SHERLOCK.HTM')
         .expect(400)
         .expect('Cache-Control', 'max-age=31536000')
-    })*/
+    })
 
     test('Recheck the index with incorrect key', async () => {
         await server.post('/?recheck_index')

@@ -36,12 +36,14 @@ pub struct UnboxerOptions {
 #[serde(default)]
 pub struct UnboxerOptionsCache {
     pub max_size: usize,
+    pub max_age: u32, // Default HTTP cache lifetime in seconds
 }
 
 impl Default for UnboxerOptionsCache {
     fn default() -> Self {
         UnboxerOptionsCache {
             max_size: 1_000_000_000, // 1 GB
+            max_age: 300,
         }
     }
 }
