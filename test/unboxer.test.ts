@@ -376,7 +376,7 @@ describe('Subdomains and redirects', () => {
     })
 })
 
-describe('Status and recheck_index', () => {
+describe('Status and updating the archive index', () => {
     test('Status', async () => {
         await server.get('/status')
         .expect(200)
@@ -385,7 +385,7 @@ describe('Status and recheck_index', () => {
         .expect(/{"cache_entries":\d+,"index_files":\d+,"status":"ok"}/)
     })
 
-    test('Recheck the index (unchanged)', async () => {
+    test('Check the index (unchanged)', async () => {
         await server.post('/?recheck_index')
         .type('form')
         .send({key: 'key'})
@@ -393,7 +393,7 @@ describe('Status and recheck_index', () => {
         .expect('Index unchanged')
     })
 
-    test('Recheck the index (changed)', async () => {
+    test('Check the index (changed)', async () => {
         await mock_ifarchive_server.get('/configure?op=master_index_etag&val=1').expect(200)
 
         await server.post('/?recheck_index')
@@ -401,6 +401,36 @@ describe('Status and recheck_index', () => {
         .send({key: 'key'})
         .expect(200)
         .expect('Index updated')
+    })
+
+    test('Cached files are deleted after the index is updated', async () => {
+        function check_cache_files() {
+            let downloaded_files = 0
+            const cached_files = fs.readdirSync('data/cache/')
+            for (const file of cached_files) {
+                if (file.startsWith('0ia9p4q5q4')) {
+                    downloaded_files++
+                }
+                if (file.startsWith('07cf36hsc8')) {
+                    downloaded_files++
+                }
+            }
+            return downloaded_files
+        }
+
+        // Download both files and check they're both in the cache
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip').expect(200)
+        await server.get('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz').expect(200)
+        assert(check_cache_files() === 2, 'Filfre and Fizmo were not downloaded')
+
+        // Update the index
+        await mock_ifarchive_server.get('/configure?op=filfre_rawdate&val=1000').expect(200)
+        await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=0').expect(200)
+        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=2').expect(200)
+        await server.post('/?recheck_index').type('form').send({key: 'key'}).expect(200)
+
+        // Check the file cache again
+        assert(check_cache_files() === 0, 'Filfre and Fizmo were not deleted')
     })
 })
 
@@ -413,8 +443,8 @@ describe('Cache eviction', () => {
         // Check the cache only has these two files
         await server.get('/status')
         .expect(200)
-        .expect(res => res.body.cache_entries == 2)
-        assert(fs.readdirSync('data/cache/').length == 2, 'Cache folder had more files than expected')
+        .expect(res => res.body.cache_entries === 2)
+        assert(fs.readdirSync('data/cache/').length === 2, 'Cache folder had more files than expected')
 
         // Request another large file
         await server.get('/?url=/if-archive/games/twine/empyreum.zip').expect(200)
@@ -422,8 +452,8 @@ describe('Cache eviction', () => {
         // Check the cache is down to one file
         await server.get('/status')
         .expect(200)
-        .expect(res => res.body.cache_entries == 1)
-        assert(fs.readdirSync('data/cache/').length == 1, 'Cache folder had more files than expected')
+        .expect(res => res.body.cache_entries === 1)
+        assert(fs.readdirSync('data/cache/').length === 1, 'Cache folder had more files than expected')
     })
 })
 

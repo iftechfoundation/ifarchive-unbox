@@ -17,17 +17,26 @@ use axum::extract::{Query, Request, State};
 use axum::{middleware, Router};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use handlebars::Handlebars;
 use http::{header, StatusCode};
-use serde::Deserialize;
-use tower_http::services::{ServeDir, ServeFile};
+use serde::{Deserialize, Serialize};
+use smart_default::SmartDefault;
+use tower_http::services::ServeDir;
 
 #[tokio::main]
 async fn main() {
-    let state = Arc::new(Mutex::new(MockServerState::default()));
+    let mut handlebars = Handlebars::new();
+    handlebars.set_strict_mode(true);
+    handlebars.register_template_string("master_index", include_str!("Master-Index.hbs")).unwrap();
+
+    let state = Arc::new(Mutex::new(MockServerState{
+        templates: Arc::new(handlebars),
+        ..Default::default()
+    }));
 
     let app = Router::new()
         .route("/configure", get(configure))
-        .nest_service("/indexes/Master-Index.xml", ServeFile::new("/home/static/Master-Index.xml"))
+        .route("/indexes/Master-Index.xml", get(master_index))
         .nest_service("/if-archive", ServeDir::new("/home/static"))
         .layer(middleware::from_fn_with_state(state.clone(), mock_server_middleware))
         .with_state(state);
@@ -37,19 +46,28 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
-#[derive(Default)]
-pub struct MockServerState {
+#[derive(Serialize, SmartDefault)]
+pub struct MockServerState<'a> {
+    #[serde(skip_serializing)]
+    templates: Arc<Handlebars<'a>>,
+
+    #[default = 1359025672]
+    filfre_rawdate: u64,
+    #[default = true]
+    fizmo_exists: bool,
     internal_server_error: bool,
-    master_index_etag: i32,
+    master_index_etag: u64,
 }
-type MockServerStateShared = Arc<Mutex<MockServerState>>;
+type MockServerStateShared<'a> = Arc<Mutex<MockServerState<'a>>>;
 
 async fn mock_server_middleware(
-    State(state): State<MockServerStateShared>,
+    State(state): State<MockServerStateShared<'_>>,
     request: Request,
     next: middleware::Next
 ) -> Response {
     let url = request.uri().to_string();
+
+    let response = next.run(request).await;
 
     if !url.starts_with("/configure") {
         let state = state.lock().unwrap();
@@ -59,35 +77,38 @@ async fn mock_server_middleware(
         }
     }
 
-    let mut response = next.run(request).await;
-
-    if !url.starts_with("/configure") {
-        let state = state.lock().unwrap();
-
-        if url == "/indexes/Master-Index.xml" {
-            let headers = response.headers_mut();
-            headers.insert(header::ETAG, header::HeaderValue::from_str(&format!("\"{}\"", state.master_index_etag)).unwrap());
-        }
-    }
-
     response
 }
 
 #[derive(Deserialize)]
 struct RecheckQuery {
     op: String,
-    val: i32,
+    val: u64,
 }
 
 async fn configure(
     Query(query): Query<RecheckQuery>,
-    State(state): State<MockServerStateShared>,
-) -> impl IntoResponse {
+    State(state): State<MockServerStateShared<'_>>,
+) -> Response {
     let mut state = state.lock().unwrap();
     match query.op.as_str() {
+        "filfre_rawdate" => state.filfre_rawdate = query.val,
+        "fizmo_exists" => state.fizmo_exists = query.val != 0,
         "internal_server_error" => state.internal_server_error = query.val != 0,
         "master_index_etag" => state.master_index_etag = query.val,
         _ => return (StatusCode::BAD_REQUEST, "Unknown operation").into_response(),
     }
     (StatusCode::OK, "Ok").into_response()
+}
+
+/** Master-Index.xml generated through a template */
+async fn master_index(
+    State(state): State<MockServerStateShared<'_>>,
+) -> Response {
+    let state = state.lock().unwrap();
+    (
+        StatusCode::OK,
+        [(header::ETAG, header::HeaderValue::from_str(&format!("\"{}\"", state.master_index_etag)).unwrap())],
+        state.templates.render("master_index", &*state).unwrap(),
+    ).into_response()
 }

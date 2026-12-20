@@ -66,12 +66,16 @@ pub struct ZipCacheInner {
 type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
 
 impl ZipCache {
-    pub async fn new(archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions) -> Result<ZipCache, Box<dyn Error>> {
+    /** `ZipCache::new` returns both a `ZipCache` and an `ArchiveIndexShared` because they have references to each other */
+    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<(ZipCache, ArchiveIndexShared), Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
         let _ = fs::remove_dir_all(CACHE_FOLDER).await;
         fs::create_dir(CACHE_FOLDER).await?;
 
-        let cache = ZipCacheInner {
+        // Create an ArchiveIndexShared
+        let archive_index = ArchiveIndex::new(client, options).await?;
+
+        let cache = ZipCache(Arc::new(Mutex::new(ZipCacheInner {
             archive_index: archive_index.clone(),
             archive_url: options.archive_url.clone(),
             cache: CLruCache::with_config(
@@ -82,9 +86,22 @@ impl ZipCache {
             client: client.clone(),
             download_counter: 0,
             pending_downloads: AHashMap::new(),
-        };
+        })));
 
-        Ok(ZipCache(Arc::new(Mutex::new(cache))))
+        // Set up a callback for when the IF Archive's index has been updated
+        let cache_for_callback = cache.clone();
+        let update_callback = move |files: &ArchiveIndexHashToFile| {
+            cache_for_callback.lock().unwrap().cache.retain(|hash, file| {
+                // Remove any files which either no longer exist, or have the wrong timestamp
+                if let Some(file_data) = files.get(hash) && file.timestamp == file_data.timestamp {
+                    return true;
+                }
+                false
+            });
+        };
+        archive_index.write().await.set_callback(Box::new(update_callback));
+
+        Ok((cache, archive_index))
     }
 
     /** Get a zip file out of the cache */
@@ -94,8 +111,8 @@ impl ZipCache {
             let mut self_locked = self.lock()?;
 
             // Do we already have the zip in the cache?
-            if let Some(file) = self_locked.cache.get(&hash).cloned() {
-                return Ok(file);
+            if let Some(file) = self_locked.cache.get(&hash) {
+                return Ok(file.clone());
             }
 
             // Is there a pending download?
@@ -188,6 +205,7 @@ pub struct ZipFileInnerData {
     pub length: u64,
     /** The path of this file in the file system (ie, the hash without file extension) */
     path: String,
+    timestamp: u64,
 }
 
 impl ZipFileInner {
@@ -202,6 +220,7 @@ impl ZipFileInner {
         };
         zipfile.archive_type = archive_type;
         zipfile.path = path.to_string();
+        zipfile.timestamp = file_data.timestamp;
 
         // Set the file's length
         let file = File::open(path).await?;

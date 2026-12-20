@@ -19,6 +19,7 @@ use ahash::{AHashMap, AHashSet};
 use reqwest::Client;
 use reqwest::header::ETAG;
 use serde::Deserialize;
+use smart_default::SmartDefault;
 use tokio::{fs, task, time};
 use tokio::sync::RwLock;
 
@@ -28,15 +29,19 @@ const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
 const INDEX_XML_PATH: &str = "data/Master-Index.xml";
 
 pub type ArchiveIndexShared = Arc<RwLock<ArchiveIndex>>;
+pub type ArchiveIndexHashToFile = AHashMap<FileHash, ArchiveIndexFileData>;
+pub type ArchiveIndexUpdateCallback = Box<dyn Fn(&ArchiveIndexHashToFile) + Send + Sync>;
 
-#[derive(Default)]
+#[derive(SmartDefault)]
 pub struct ArchiveIndex {
     client: Client,
     etag: String,
     index_url: String,
+    #[default(_code = "Box::new(|_files: &ArchiveIndexHashToFile| ())")]
+    update_callback: ArchiveIndexUpdateCallback,
 
     pub blocked_files: AHashSet<FileHash>,
-    pub hash_to_file: AHashMap<FileHash, ArchiveIndexFileData>,
+    pub hash_to_file: ArchiveIndexHashToFile,
     pub path_to_hash: AHashMap<String, ArchiveIndexFileData>,
     pub symlinked_dirs: Vec<(String, String)>,
 }
@@ -105,10 +110,18 @@ impl ArchiveIndex {
         // Update the index
         if etag_changed || force_parse {
             self.parse_xml().await?;
+
+            // And tell the ZipCache to update itself
+            (self.update_callback)(&self.hash_to_file);
+
             return Ok(true);
         }
 
         Ok(false)
+    }
+
+    pub fn set_callback(&mut self, callback: ArchiveIndexUpdateCallback) {
+        self.update_callback = callback;
     }
 
     /** Parse Master-Index.xml to extract the information we need from it */
