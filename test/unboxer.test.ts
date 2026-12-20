@@ -22,6 +22,7 @@ setup({
 const server = request('http://localhost:80')
 // It doesn't actually matter which subdomain we use, so we can use the same one for different zips
 const subdomain_server = request('http://23trpo9d1a.localhost:80')
+const mock_ifarchive_server = request('http://localhost:81')
 
 describe('Homepage and indexes', () => {
     test('/', async () => {
@@ -384,12 +385,22 @@ describe('Status and recheck_index', () => {
         .expect(/{"cache_entries":\d+,"index_files":\d+,"status":"ok"}/)
     })
 
-    test('Recheck the index', async () => {
+    test('Recheck the index (unchanged)', async () => {
         await server.post('/?recheck_index')
         .type('form')
         .send({key: 'key'})
         .expect(200)
         .expect('Index unchanged')
+    })
+
+    test('Recheck the index (changed)', async () => {
+        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=1').expect(200)
+
+        await server.post('/?recheck_index')
+        .type('form')
+        .send({key: 'key'})
+        .expect(200)
+        .expect('Index updated')
     })
 })
 

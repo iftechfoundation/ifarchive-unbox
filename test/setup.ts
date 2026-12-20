@@ -17,5 +17,5 @@ function docker_up(options: any) {
 }
 
 function docker_down() {
-    execSync('docker compose -f ../docker-compose.yml --profile test  down -t 1')
+    execSync('docker compose -f ../docker-compose.yml --profile test down -t 1')
 }

@@ -1,6 +1,11 @@
-#!/bin/sh
+#!/bin/bash
 
 cd "$(dirname "$0")/"
 
-cargo build --release -p ifarchive-unbox
-docker compose up --build
+if [[ $1 == "test" ]]; then
+    cargo build --release
+    docker compose --profile test up --build
+else
+    cargo build --release -p ifarchive-unbox
+    docker compose up --build
+fi
