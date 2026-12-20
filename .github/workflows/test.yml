@@ -13,8 +13,6 @@ jobs:
           echo "UID=$(id -u)" >> $GITHUB_ENV
           echo "GID=$(id -g)" >> $GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app-rust
-      - run: cargo clippy --manifest-path app-rust/Cargo.toml
+      - run: cargo clippy
       - run: cd test && npm install
       - run: ./test/runtests.sh
