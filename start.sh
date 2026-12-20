@@ -2,5 +2,5 @@
 
 cd "$(dirname "$0")/"
 
-cargo build --manifest-path app-rust/Cargo.toml --release
+cargo build --release -p ifarchive-unbox
 docker compose up --build

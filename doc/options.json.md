@@ -50,7 +50,7 @@ Here are all the options you can set in data/options.json
 - cache-control-age-error: (int seconds) time to set for the Cache-Control header for error pages
 - certbot: options for certbot
   - email: (str) email address for certbot notifications (required for HTTPS)
-  - rewew_time: (int minutes) period to rewew certificate
+  - renew_time: (int minutes) period to renew certificate
   - test: (bool) obtain a test certificate from the Let's Encrypt staging server
 - domain: (str) the main domain of the app
 - https: (bool) whether to enable HTTPS

@@ -1,6 +1,8 @@
 services:
   app:
-    build: ./app-rust
+    build:
+      context: .
+      dockerfile: ./app-rust/Dockerfile
     environment:
       DATA_DIR: /home/data
     healthcheck:
@@ -39,3 +41,16 @@ services:
     restart: always
     volumes:
       - ./data:/home/data
+
+  mock_ifarchive:
+    build:
+      context: .
+      dockerfile: ./test/mock_ifarchive_server/Dockerfile
+    logging:
+      driver: local
+    ports:
+      - "81:81"
+    profiles:
+      - test
+    restart: always
+    user: "${UID:-1000}:${GID:-1000}"

@@ -50,7 +50,6 @@ const REDIRECT_FILE_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_')
 #[derive(Clone)]
 pub struct UnboxerAppState<'a> {
     archive_index: ArchiveIndexShared,
-    archive_url: String,
     cache: ZipCacheShared,
     options: UnboxerOptions,
     subdomains_count: usize,
@@ -61,7 +60,6 @@ pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, 
     let authority = Authority::from_maybe_shared(options.domain.clone()).expect("bad domain");
     let app = UnboxerAppState {
         archive_index: archive_index.clone(),
-        archive_url: options.archive_url.clone(),
         cache: cache.clone(),
         options: options.clone(),
         subdomains_count: authority.host().split(".").count(),
@@ -232,7 +230,6 @@ async fn index(
         else {
             return match state.templates.render("list", &ListResults {
                 all_link: true,
-                archive_url: &state.archive_url,
                 canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
                 domain: &state.options.domain,
                 files: results,
@@ -288,7 +285,6 @@ async fn index(
 
     // Show the list of files
     match state.templates.render("list", &ListResults {
-        archive_url: &state.archive_url,
         canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
         domain: &state.options.domain,
         files,
@@ -314,7 +310,6 @@ struct JSONResults {
 
 #[derive(Default, Serialize)]
 struct ListResults<'a> {
-    archive_url: &'a str,
     all_link: bool,
     canonical: Option<String>,
     domain: &'a str,

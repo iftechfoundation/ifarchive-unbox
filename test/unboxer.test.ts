@@ -5,12 +5,14 @@ import {assert, describe, test} from 'vitest'
 import {setup} from './setup.ts'
 
 setup({
+    archive_url: 'http://mock_ifarchive:81/',
     cache: {
         // This size is carefully calibrated for the cache eviction test
         max_size: 4200000,
     },
     domain: 'localhost',
     index: {
+        index_url: 'http://mock_ifarchive:81/indexes/Master-Index.xml',
         recheck_key: 'key',
     },
     open_file_of_same_type: true,

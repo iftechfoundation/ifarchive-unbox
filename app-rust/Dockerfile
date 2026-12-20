@@ -33,5 +33,5 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl && \
     rm -rf /var/lib/apt/lists/*
 #COPY --from=builder /app/target/release/ifarchive-unbox /usr/local/bin
-COPY ./target/release/ifarchive-unbox /usr/local/bin
+COPY ../target/release/ifarchive-unbox /usr/local/bin
 ENTRYPOINT ["/usr/local/bin/ifarchive-unbox"]

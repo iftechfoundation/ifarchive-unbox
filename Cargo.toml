@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "app-rust",
+    "test/mock_ifarchive_server",
+]
+resolver = "2"
