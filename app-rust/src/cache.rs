@@ -58,9 +58,9 @@ pub struct ZipCache(Arc<Mutex<ZipCacheInner>>);
 pub struct ZipCacheInner {
     archive_index: ArchiveIndexShared,
     archive_url: String,
-    client: Client,
-
     cache: CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>,
+    client: Client,
+    download_counter: u32,
     pending_downloads: AHashMap<FileHash, SharedFutureZipFile>,
 }
 type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
@@ -80,6 +80,7 @@ impl ZipCache {
                 .with_scale(ZipFileScale),
             ),
             client: client.clone(),
+            download_counter: 0,
             pending_downloads: AHashMap::new(),
         };
 
@@ -119,16 +120,22 @@ impl ZipCache {
     }
 
     async fn into_download(self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
-        let (archive_index, archive_url, client) = {
-            let self_locked = self.lock()?;
-            (self_locked.archive_index.clone(), self_locked.archive_url.clone(), self_locked.client.clone())
+        let (archive_index, archive_url, client, download_counter) = {
+            let mut self_locked = self.lock()?;
+            self_locked.download_counter = self_locked.download_counter.wrapping_add(1);
+            (
+                self_locked.archive_index.clone(),
+                self_locked.archive_url.clone(),
+                self_locked.client.clone(),
+                self_locked.download_counter,
+            )
         };
 
         // Get data for this hash
         let file_data = archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
         let url = format!("{}if-archive/{}", archive_url, file_data.path);
-        let path = format!("{}{}", CACHE_FOLDER, hash);
+        let path = format!("{}{}_{:x}", CACHE_FOLDER, hash, download_counter);
         download_to_file(&client, &url, &path).await?;
 
         // Create a ZipFileInner, which will handle processing the downloaded file
