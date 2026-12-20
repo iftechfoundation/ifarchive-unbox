@@ -52,78 +52,93 @@ enum ArchiveType {
     Zip,
 }
 
-pub type ZipCacheShared = Arc<ZipCache>;
+#[derive(Clone)]
+pub struct ZipCache(Arc<Mutex<ZipCacheInner>>);
 
-pub struct ZipCache {
+pub struct ZipCacheInner {
     archive_index: ArchiveIndexShared,
     archive_url: String,
     client: Client,
 
-    cache: Mutex<CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>>,
-    pending_downloads: Mutex<AHashMap<FileHash, SharedFutureZipFile>>,
+    cache: CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>,
+    pending_downloads: AHashMap<FileHash, SharedFutureZipFile>,
 }
 type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
 
 impl ZipCache {
-    pub async fn new(archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions) -> Result<ZipCacheShared, Box<dyn Error>> {
+    pub async fn new(archive_index: &ArchiveIndexShared, client: &Client, options: &UnboxerOptions) -> Result<ZipCache, Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
         let _ = fs::remove_dir_all(CACHE_FOLDER).await;
         fs::create_dir(CACHE_FOLDER).await?;
 
-        let cache = Self {
+        let cache = ZipCacheInner {
             archive_index: archive_index.clone(),
             archive_url: options.archive_url.clone(),
-            cache: Mutex::new(CLruCache::with_config(
+            cache: CLruCache::with_config(
                 CLruCacheConfig::new(NonZeroUsize::new(options.cache.max_size).unwrap())
                 .with_hasher(RandomState::new())
                 .with_scale(ZipFileScale),
-            )),
+            ),
             client: client.clone(),
-            pending_downloads: Mutex::new(AHashMap::new()),
+            pending_downloads: AHashMap::new(),
         };
 
-        Ok(Arc::new(cache))
+        Ok(ZipCache(Arc::new(Mutex::new(cache))))
     }
 
     /** Get a zip file out of the cache */
-    pub async fn get(self: ZipCacheShared, hash: FileHash) -> Result<ZipFile, UnboxerError> {
-        // Do we already have the zip in the cache?
-        if let Some(file) = self.cache.lock()?.get(&hash).cloned() {
-            return Ok(file);
-        }
+    pub async fn get(&self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
+        // Lock the mutex within a block so that we can atomically check the cache and pending downloads, or start a download
+        let pending = {
+            let mut self_locked = self.lock()?;
 
-        // Is there a pending download?
-        if let Some(file) = { self.pending_downloads.lock()?.get(&hash).cloned() } {
-            return file.await
-        }
+            // Do we already have the zip in the cache?
+            if let Some(file) = self_locked.cache.get(&hash).cloned() {
+                return Ok(file);
+            }
 
-        // Download now
-        let download = self.clone().download(hash);
-        let shared = download.boxed().shared();
-        self.pending_downloads.lock()?.insert(hash, shared.clone());
+            // Is there a pending download?
+            match self_locked.pending_downloads.get(&hash) {
+                Some(pending) => pending.clone(),
+                None => {
+                    // Download now
+                    let download = self.clone().into_download(hash);
+                    let shared = download.boxed().shared();
+                    self_locked.pending_downloads.insert(hash, shared.clone());
+                    shared
+                }
+            }
+        };
 
-        shared.await
+        // By this point we have a pending download (either old or new) to await
+        return pending.await
     }
 
     pub fn len(&self) -> usize {
-        self.cache.lock().unwrap().len()
+        self.lock().unwrap().cache.len()
     }
 
-    async fn download(self: ZipCacheShared, hash: FileHash) -> Result<ZipFile, UnboxerError> {
+    async fn into_download(self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
+        let (archive_index, archive_url, client) = {
+            let self_locked = self.lock()?;
+            (self_locked.archive_index.clone(), self_locked.archive_url.clone(), self_locked.client.clone())
+        };
+
         // Get data for this hash
-        let file_data = self.archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
+        let file_data = archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
-        let url = format!("{}if-archive/{}", self.archive_url, file_data.path);
+        let url = format!("{}if-archive/{}", archive_url, file_data.path);
         let path = format!("{}{}", CACHE_FOLDER, hash);
-        download_to_file(&self.client, &url, &path).await?;
+        download_to_file(&client, &url, &path).await?;
 
         // Create a ZipFileInner, which will handle processing the downloaded file
         let zipfile = ZipFileInner::new(file_data, &path).await?;
 
         // Add this zipfile into the cache
+        let mut self_locked = self.lock()?;
         let zipfile = Arc::new(zipfile);
-        let _ = self.cache.lock()?.put_with_weight(hash, zipfile.clone());
-        self.pending_downloads.lock()?.remove(&hash);
+        let _ = self_locked.cache.put_with_weight(hash, zipfile.clone());
+        self_locked.pending_downloads.remove(&hash);
 
         Ok(zipfile)
     }
@@ -404,6 +419,13 @@ impl ZipFileData for ZipFileZip {
             vec.shrink_to_fit();
             Ok(vec)
         }).await?
+    }
+}
+
+impl Deref for ZipCache {
+    type Target = Arc<Mutex<ZipCacheInner>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

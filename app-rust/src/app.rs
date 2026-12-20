@@ -50,13 +50,13 @@ const REDIRECT_FILE_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_')
 #[derive(Clone)]
 pub struct UnboxerAppState<'a> {
     archive_index: ArchiveIndexShared,
-    cache: ZipCacheShared,
+    cache: ZipCache,
     options: UnboxerOptions,
     subdomains_count: usize,
     templates: Arc<Handlebars<'a>>,
 }
 
-pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCacheShared, options: &UnboxerOptions) -> Router {
+pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCache, options: &UnboxerOptions) -> Router {
     let authority = Authority::from_maybe_shared(options.domain.clone()).expect("bad domain");
     let app = UnboxerAppState {
         archive_index: archive_index.clone(),
