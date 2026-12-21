@@ -72,7 +72,7 @@ PROXY="proxy_pass http://app:8080;
 
 # Top domain server
 cat >> $CONF_FILE <<EOF
-proxy_cache_path $CACHE_DIR keys_zone=cache:${KEYS_SIZE:-50}m levels=1:2 use_temp_path=off max_size=${MAX_SIZE:-1000}m;
+proxy_cache_path $CACHE_DIR keys_zone=cache:${KEYS_SIZE:-50}m levels=1:2 use_temp_path=off max_size=${MAX_SIZE:-1000}m inactive=365d;
 
 server {
     $LISTEN
