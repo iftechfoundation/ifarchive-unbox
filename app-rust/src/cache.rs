@@ -56,7 +56,7 @@ enum ArchiveType {
 pub struct ZipCache(Arc<Mutex<ZipCacheInner>>);
 
 pub struct ZipCacheInner {
-    archive_index: ArchiveIndexShared,
+    archive_index: ArchiveIndex,
     archive_url: String,
     cache: CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>,
     client: Client,
@@ -67,7 +67,7 @@ type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerErro
 
 impl ZipCache {
     /** `ZipCache::new` returns both a `ZipCache` and an `ArchiveIndexShared` because they have references to each other */
-    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<(ZipCache, ArchiveIndexShared), Box<dyn Error>> {
+    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<(ZipCache, ArchiveIndex), Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
         let _ = fs::remove_dir_all(CACHE_FOLDER).await;
         fs::create_dir(CACHE_FOLDER).await?;
@@ -99,7 +99,7 @@ impl ZipCache {
                 false
             });
         };
-        archive_index.write().await.set_callback(Box::new(update_callback));
+        archive_index.set_callback(Box::new(update_callback));
 
         Ok((cache, archive_index))
     }
@@ -149,7 +149,7 @@ impl ZipCache {
         };
 
         // Get data for this hash
-        let file_data = archive_index.read().await.hash_to_file.get(&hash).unwrap().clone();
+        let file_data = archive_index.read()?.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
         let url = format!("{}if-archive/{}", archive_url, file_data.path);
         let path = format!("{}{}_{:x}", CACHE_FOLDER, hash, download_counter);

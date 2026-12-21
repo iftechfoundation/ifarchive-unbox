@@ -13,6 +13,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use std::sync::{Arc, Mutex};
 
+use axum::body::Body;
 use axum::extract::{Query, Request, State};
 use axum::{middleware, Router};
 use axum::response::{IntoResponse, Response};
@@ -104,8 +105,17 @@ async fn configure(
 /** Master-Index.xml generated through a template */
 async fn master_index(
     State(state): State<MockServerStateShared<'_>>,
+    request: Request<Body>,
 ) -> Response {
     let state = state.lock().unwrap();
+
+    // Check for an ETag
+    let etag = format!("\"{}\"", state.master_index_etag);
+    if request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag)
+    {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response()
+    }
+
     (
         StatusCode::OK,
         [(header::ETAG, header::HeaderValue::from_str(&format!("\"{}\"", state.master_index_etag)).unwrap())],

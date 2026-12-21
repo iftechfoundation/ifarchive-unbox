@@ -14,7 +14,10 @@ use std::fmt::{self, Display, Formatter};
 use std::sync::{Arc, LazyLock, PoisonError};
 
 use ahash::AHashMap;
+use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
+use http::StatusCode;
+use quick_xml::errors::serialize::DeError;
 use regex::Regex;
 use reqwest::Client;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
@@ -25,29 +28,48 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 /** An error of the IF Archive Unboxing server */
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum UnboxerError {
+    #[error("HTTP header error")]
+    HttpHeader(#[from] Arc<http::header::ToStrError>),
     #[error("io error")]
     Io(#[from] Arc<std::io::Error>),
     #[error("tokio join error")]
     Join(#[from] Arc<tokio::task::JoinError>),
+    #[error("Master-Index.xml had no ETag header")]
+    MasterIndexNoETag,
+    #[error("Master-Index.xml had unexpected status: {code}")]
+    MasterIndexUnexpectedStatus {code: StatusCode},
     #[error("a mutex was poisoned")]
     Poison,
+    #[error("quick-xml deserialize error")]
+    QuickXmlDeError(#[from] Arc<DeError>),
+    #[error("render error")]
+    Render(#[from] Arc<handlebars::RenderError>),
     #[error("reqwest error")]
     Reqwest(#[from] Arc<reqwest::Error>),
     #[error("zip error")]
     Zip(#[from] zip::result::ZipError),
 }
 
-impl From<std::io::Error> for UnboxerError {
-    fn from(err: std::io::Error) -> Self {
-        UnboxerError::Io(Arc::new(err))
-    }
+macro_rules! from_err {
+    ($($source:ty => $variant:ident),+ $(,)?) => {
+        $(
+            impl From<$source> for UnboxerError {
+                fn from(err: $source) -> Self {
+                    UnboxerError::$variant(Arc::new(err))
+                }
+            }
+        )+
+    };
 }
 
-impl From<tokio::task::JoinError> for UnboxerError {
-    fn from(err: tokio::task::JoinError) -> Self {
-        UnboxerError::Join(Arc::new(err))
-    }
-}
+from_err!(
+    http::header::ToStrError => HttpHeader,
+    std::io::Error => Io,
+    tokio::task::JoinError => Join,
+    handlebars::RenderError => Render,
+    reqwest::Error => Reqwest,
+    DeError => QuickXmlDeError,
+);
 
 impl<T> From<PoisonError<T>> for UnboxerError {
     fn from(_: PoisonError<T>) -> Self {
@@ -55,9 +77,9 @@ impl<T> From<PoisonError<T>> for UnboxerError {
     }
 }
 
-impl From<reqwest::Error> for UnboxerError {
-    fn from(err: reqwest::Error) -> Self {
-        UnboxerError::Reqwest(Arc::new(err))
+impl IntoResponse for UnboxerError {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()).into_response()
     }
 }
 

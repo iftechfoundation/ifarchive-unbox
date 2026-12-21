@@ -10,30 +10,31 @@ https://github.com/iftechfoundation/ifarchive-unbox
 */
 
 use std::borrow::Cow;
-use std::error::Error;
+use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use ahash::{AHashMap, AHashSet};
+use http::{header, StatusCode};
 use reqwest::Client;
-use reqwest::header::ETAG;
 use serde::Deserialize;
 use smart_default::SmartDefault;
 use tokio::{fs, task, time};
-use tokio::sync::RwLock;
 
 use super::*;
 
 const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
 const INDEX_XML_PATH: &str = "data/Master-Index.xml";
 
-pub type ArchiveIndexShared = Arc<RwLock<ArchiveIndex>>;
+#[derive(Clone)]
+pub struct ArchiveIndex(Arc<RwLock<ArchiveIndexInner>>);
+
 pub type ArchiveIndexHashToFile = AHashMap<FileHash, ArchiveIndexFileData>;
 pub type ArchiveIndexUpdateCallback = Box<dyn Fn(&ArchiveIndexHashToFile) + Send + Sync>;
 
 #[derive(SmartDefault)]
-pub struct ArchiveIndex {
+pub struct ArchiveIndexInner {
     client: Client,
     etag: String,
     index_url: String,
@@ -54,7 +55,7 @@ pub struct ArchiveIndexFileData {
 }
 
 impl ArchiveIndex {
-    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<ArchiveIndexShared, Box<dyn Error>> {
+    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<ArchiveIndex, UnboxerError> {
         let mut etag: String = String::new();
 
         // Check if we have a saved copy of the index, and if it's out of date
@@ -62,70 +63,96 @@ impl ArchiveIndex {
             etag = fs::read_to_string(INDEX_ETAG_PATH).await?;
         }
 
-        let mut index = ArchiveIndex {
+        let index = ArchiveIndex(Arc::new(RwLock::new(ArchiveIndexInner {
             client: client.clone(),
             etag,
             index_url: options.index.index_url.clone(),
             ..Default::default()
-        };
+        })));
 
         index.check_for_updates(true).await?;
 
         // Set up a timer to check the index periodically
-        let shared = Arc::new(RwLock::new(index));
-        {
-            let shared = shared.clone();
-            let recheck_period = options.index.recheck_period;
-            let mut interval = time::interval(Duration::from_mins(recheck_period));
-            interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-            task::spawn(async move {
-                loop {
-                    interval.tick().await;
-                    let _ = shared.write().await.check_for_updates(false).await;
-                }
-            });
-        }
+        let shared = index.clone();
+        let duration = Duration::from_mins(options.index.recheck_period);
+        // Use interval_at so that we can avoid the immediate trigger that interval has
+        let mut interval = time::interval_at(time::Instant::now() + duration, duration);
+        interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        task::spawn(async move {
+            loop {
+                interval.tick().await;
+                let _ = shared.check_for_updates(false).await;
+            }
+        });
 
-        Ok(shared)
+        Ok(index)
     }
 
     /** Check if the IF Archive's Master-Index.xml has been updated */
-    pub async fn check_for_updates(&mut self, force_parse: bool) -> Result<bool, Box<dyn Error>> {
-        // Make a HEAD request to Master-Index.xml
-        let response = self.client.head(&self.index_url).send().await?;
-        let new_etag = response.headers().get(ETAG).expect("ArchiveIndex: Master-Index.xml had no ETAG header")
-            .to_str().expect("ArchiveIndex: Master-Index.xml ETAG header is not safe ASCII");
+    pub async fn check_for_updates(&self, startup: bool) -> Result<bool, UnboxerError> {
+        let (client, original_etag, index_url) = {
+            let locked_self = self.read()?;
+            (locked_self.client.clone(), locked_self.etag.clone(), locked_self.index_url.clone())
+        };
 
-        // Download Master-Index.xml if it has changed
-        let etag_changed = new_etag != self.etag;
-        if etag_changed {
-            self.etag = new_etag.to_string();
-            println!("ArchiveIndex: Master-Index.xml has changed! Updating the index");
-            download_to_file(&self.client, &self.index_url, INDEX_XML_PATH).await?;
+        // It would be nice to make a conditional (If-None-Match) request to Master-Index.xml, but the archive ignores the header!
+        // So instead we'll just make a head request
+        let response = client.head(&index_url).send().await?;
 
-            // Write the etag file too
-            fs::write(INDEX_ETAG_PATH, new_etag).await?;
+        let status = response.status();
+        if status != StatusCode::OK {
+            println!("ArchiveIndex: Master-Index.xml had unexpected status! {}", status);
+            return Err(UnboxerError::MasterIndexUnexpectedStatus {code: status});
         }
 
-        // Update the index
-        if etag_changed || force_parse {
-            self.parse_xml().await?;
-
-            // And tell the ZipCache to update itself
-            (self.update_callback)(&self.hash_to_file);
-
-            return Ok(true);
+        // Check the ETag
+        let Some(etag) = response.headers().get(header::ETAG) else {
+            return Err(UnboxerError::MasterIndexNoETag);
+        };
+        let etag = etag.to_str()?;
+        let master_index = if etag == original_etag {
+            // When starting up we must parse the stored XML from data/
+            if startup {
+                fs::read_to_string(INDEX_XML_PATH).await?
+            }
+            else {
+                return Ok(false);
+            }
         }
+        else {
+            // It's changed, so download it again
+            println!("ArchiveIndex: Master-Index.xml has changed! Updating the index {:?}", etag);
+            client.get(&index_url).send().await?.text().await?
+        };
 
-        Ok(false)
+        // Parse the XML
+        let (blocked_files, hash_to_file, path_to_hash, symlinked_dirs) = Self::parse_xml(&master_index)?;
+
+        // Write the files back
+        fs::write(INDEX_ETAG_PATH, etag).await?;
+        fs::write(INDEX_XML_PATH, &master_index).await?;
+
+        // We can now lock and update ourself
+        let mut locked_self = self.write()?;
+
+        // Tell the ZipCache to update itself
+        (locked_self.update_callback)(&hash_to_file);
+
+        locked_self.etag = etag.to_string();
+        locked_self.blocked_files = blocked_files;
+        locked_self.hash_to_file = hash_to_file;
+        locked_self.path_to_hash = path_to_hash;
+        locked_self.symlinked_dirs = symlinked_dirs;
+
+        Ok(true)
     }
 
-    pub fn set_callback(&mut self, callback: ArchiveIndexUpdateCallback) {
-        self.update_callback = callback;
+    pub fn set_callback(&self, callback: ArchiveIndexUpdateCallback) {
+        self.write().unwrap().update_callback = callback;
     }
 
     /** Parse Master-Index.xml to extract the information we need from it */
-    async fn parse_xml(&mut self) -> Result<(), Box<dyn Error>> {
+    fn parse_xml(data: &str) -> Result<(AHashSet<FileHash>, ArchiveIndexHashToFile, AHashMap<String, ArchiveIndexFileData>, Vec<(String, String)>), UnboxerError> {
         #[derive(Deserialize)]
         struct MasterIndex {
             file: Vec<FileData>,
@@ -164,15 +191,13 @@ impl ArchiveIndex {
             }),
         }
 
-        // Just read the XML into memory. It's only ~15MB
-        let xml_data = fs::read_to_string(INDEX_XML_PATH).await?;
-        let parsed_data: MasterIndex = quick_xml::de::from_str(&xml_data)?;
+        let mut blocked_files = AHashSet::new();
+        let mut hash_to_file = AHashMap::new();
+        let mut path_to_hash = AHashMap::new();
+        let mut symlinked_dirs = Vec::new();
+        let mut symlinked_files = AHashMap::new();
 
-        self.blocked_files.clear();
-        self.hash_to_file.clear();
-        self.path_to_hash.clear();
-        self.symlinked_dirs.clear();
-        let mut symlinked_files: AHashMap<String, String> = AHashMap::new();
+        let parsed_data: MasterIndex = quick_xml::de::from_str(data)?;
 
         // Process each <file> record
         for file in parsed_data.file {
@@ -182,7 +207,7 @@ impl ArchiveIndex {
             if let Some(symlink) = file.symlink {
                 match symlink {
                     Symlink::Dir {name} => {
-                        self.symlinked_dirs.push((file_path.to_string(), name[11..].to_string()));
+                        symlinked_dirs.push((file_path.to_string(), name[11..].to_string()));
                     },
                     Symlink::File {path} => {
                         if SUPPORTED_ZIP_FORMATS.is_match(file_path) {
@@ -205,16 +230,13 @@ impl ArchiveIndex {
                     path: file_path.to_string(),
                     timestamp: file.rawdate.expect("file has no rawdate"),
                 };
-                self.hash_to_file.insert(hash, file_data.clone());
-                self.path_to_hash.insert(file_path.to_string(), file_data);
+                hash_to_file.insert(hash, file_data.clone());
+                path_to_hash.insert(file_path.to_string(), file_data);
 
                 if let Some(metadata) = file.metadata {
                     for item in metadata.item {
-                        if item.key == "unbox-block"
-                            && let Some(value) = item.value.first()
-                            && value == "true"
-                        {
-                                self.blocked_files.insert(hash);
+                        if item.key == "unbox-block" && item.value.first().is_some_and(|value| value == "true") {
+                            blocked_files.insert(hash);
                         }
                     }
                 }
@@ -223,13 +245,20 @@ impl ArchiveIndex {
 
         // Insert references for the symlinked files into path_to_hash
         for (source, dest) in &symlinked_files {
-            if let Some(file_data) = self.path_to_hash.get(dest) {
-                self.path_to_hash.insert(source.clone(), file_data.clone());
+            if let Some(file_data) = path_to_hash.get(dest) {
+                path_to_hash.insert(source.clone(), file_data.clone());
             }
         }
 
-        println!("ArchiveIndex: found {} zip files, {} symlinked dirs, {} symlinked files, {} blocked files", self.hash_to_file.len(), self.symlinked_dirs.len(), symlinked_files.len(), self.blocked_files.len());
+        println!("ArchiveIndex: found {} zip files, {} symlinked dirs, {} symlinked files, {} blocked files", hash_to_file.len(), symlinked_dirs.len(), symlinked_files.len(), blocked_files.len());
 
-        Ok(())
+        Ok((blocked_files, hash_to_file, path_to_hash, symlinked_dirs))
+    }
+}
+
+impl Deref for ArchiveIndex {
+    type Target = Arc<RwLock<ArchiveIndexInner>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }

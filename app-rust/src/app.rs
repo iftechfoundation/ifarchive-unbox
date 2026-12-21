@@ -49,14 +49,14 @@ const REDIRECT_FILE_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_')
 
 #[derive(Clone)]
 pub struct UnboxerAppState<'a> {
-    archive_index: ArchiveIndexShared,
+    archive_index: ArchiveIndex,
     cache: ZipCache,
     options: UnboxerOptions,
     subdomains_count: usize,
     templates: Arc<Handlebars<'a>>,
 }
 
-pub fn setup_router(archive_index: &ArchiveIndexShared, cache: &ZipCache, options: &UnboxerOptions) -> Router {
+pub fn setup_router(archive_index: &ArchiveIndex, cache: &ZipCache, options: &UnboxerOptions) -> Router {
     let authority = Authority::from_maybe_shared(options.domain.clone()).expect("bad domain");
     let app = UnboxerAppState {
         archive_index: archive_index.clone(),
@@ -96,27 +96,24 @@ async fn index(
     Query(query): Query<IndexQuery>,
     State(state): State<UnboxerAppState<'_>>,
     request: Request<Body>,
-) -> Response {
+) -> Result<Response, UnboxerError> {
     // No URL - show the index page
     let Some(url) = query.url else {
-        match state.templates.render("index", &()) {
-            Ok(html) => return Html::from(html).into_response(),
-            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", err)).into_response(),
-        }
+        return Ok(Html::from(state.templates.render("index", &())?).into_response());
     };
     let url = url.as_str().trim().to_string();
 
     // Normalise URLs
     let url = percent_encoding::percent_decode_str(&url).decode_utf8_lossy();
     if !VALID_ORIGINS.is_match(&url) {
-        return error_cache_year(StatusCode::BAD_REQUEST, "Sorry, we don't support files from outside the IF Archive").into_response();
+        return error_cache_year(StatusCode::BAD_REQUEST, "Sorry, we don't support files from outside the IF Archive");
     }
 
     // Remove the "http://domain/" part
     let mut file_path = VALID_ORIGINS.replace(&url, "").into_owned();
 
     if !file_path.starts_with("if-archive/") {
-        return error_cache_year(StatusCode::FORBIDDEN, "Sorry, we don't support files outside the if-archive tree").into_response();
+        return error_cache_year(StatusCode::FORBIDDEN, "Sorry, we don't support files outside the if-archive tree");
     }
 
     // Remove "if-archive/" and hash the path
@@ -124,7 +121,7 @@ async fn index(
 
     // Handle symlinks directories (symlinked files are just handled by looking up the path)
     let file_data = {
-        let index = state.archive_index.read().await;
+        let index = state.archive_index.read()?;
         for (src, dest) in &index.symlinked_dirs {
             if file_path.starts_with(src) {
                 file_path = file_path.replace(src, dest);
@@ -133,11 +130,11 @@ async fn index(
         }
 
         let Some(file_data) = index.path_to_hash.get(&file_path) else {
-            return (StatusCode::NOT_FOUND, format!("Unknown file: {}", url)).into_response();
+            return Ok((StatusCode::NOT_FOUND, format!("Unknown file: {}", url)).into_response());
         };
 
         if index.blocked_files.contains(&file_data.hash) {
-            return (StatusCode::FORBIDDEN, format!("Cannot handle file: {}", url)).into_response();
+            return Ok((StatusCode::FORBIDDEN, format!("Cannot handle file: {}", url)).into_response());
         }
 
         file_data.clone()
@@ -150,13 +147,13 @@ async fn index(
     if query.open.is_none()
         && request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag)
     {
-        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response());
     }
 
     // Get details about this zip file from the cache (downloading it if needed)
     let details = match state.cache.get(file_data.hash).await {
         Ok(details) => details,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
+        Err(e) => return Ok((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response()),
     };
     let mut files: Vec<String> = details.contents.keys().cloned().collect();
     files.sort();
@@ -167,20 +164,20 @@ async fn index(
 
         // Check for the exact file path
         if files.contains(&open) {
-            return Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(&open, REDIRECT_FILE_SET))).into_response();
+            return Ok(Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(&open, REDIRECT_FILE_SET))).into_response());
         }
 
         // Look for a file case insensitively, possibly in a subfolder
         let open_regex = match Regex::new(&format!(r"(?i)(^|/){}$", regex::escape(&open))) {
             Ok(regex) => regex,
-            Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
+            Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid search term").into_response()),
         };
         let results: Vec<&String> = files.iter().filter(|file| open_regex.is_match(file)).collect();
         if results.len() == 1 {
-            return Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(results[0], REDIRECT_FILE_SET))).into_response();
+            return Ok(Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(results[0], REDIRECT_FILE_SET))).into_response());
         }
         if !results.is_empty() {
-            return (StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response();
+            return Ok((StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response());
         }
 
         // No matching file, but if enabled we can look for another file of the same type
@@ -192,15 +189,15 @@ async fn index(
             if let Some(extension) = Utf8Path::new(&open).extension() {
                 let same_type_regexp = match Regex::new(&format!(r"(?i)\.{}$", regex::escape(extension))) {
                     Ok(regex) => regex,
-                    Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
+                    Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid search term").into_response()),
                 };
                 let results: Vec<&String> = files.iter().filter(|file| same_type_regexp.is_match(file)).collect();
                 if results.len() == 1 {
-                    return Redirect::temporary(&format!("/{}/{}", file_data.hash, utf8_percent_encode(results[0], REDIRECT_FILE_SET))).into_response();
+                    return Ok(Redirect::temporary(&format!("/{}/{}", file_data.hash, utf8_percent_encode(results[0], REDIRECT_FILE_SET))).into_response());
                 }
             }
         }
-        return (StatusCode::NOT_FOUND, "No matching file").into_response();
+        return Ok((StatusCode::NOT_FOUND, "No matching file").into_response());
     }
 
     // Send the ETag used for revalidation
@@ -215,20 +212,20 @@ async fn index(
         let search = search.as_str().trim().to_string();
         let search_regex = match Regex::new(&format!(r"(?i){}", regex::escape(&search))) {
             Ok(regex) => regex,
-            Err(_) => return (StatusCode::BAD_REQUEST, "Invalid search term").into_response(),
+            Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid search term").into_response()),
         };
         let results: Vec<String> = files.into_iter().filter(|file| search_regex.is_match(file)).collect();
         if query.json.is_some() {
-            return (
+            return Ok((
                 response.body(()).unwrap(),
                 Json::from(JSONResults {
                     files: results,
                     hash: file_data.hash,
                 })
-            ).into_response();
+            ).into_response());
         }
         else {
-            return match state.templates.render("list", &ListResults {
+            return Ok((response.body(()).unwrap(), Html::from(state.templates.render("list", &ListResults {
                 all_link: true,
                 canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
                 domain: &state.options.domain,
@@ -239,22 +236,19 @@ async fn index(
                 subdomains: state.options.subdomains,
                 title: Some(base_filename.to_string()),
                 ..Default::default()
-            }) {
-                Ok(html) => (response.body(()).unwrap(), Html::from(html)).into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
-            }
+            })?)).into_response());
         }
     }
 
     // JSON
     if query.json.is_some() {
-        return (
+        return Ok((
             response.body(()).unwrap(),
             Json::from(JSONResults {
                 files,
                 hash: file_data.hash,
             })
-        ).into_response();
+        ).into_response());
     }
 
     // Look for one index.html file (or one .html file in general) to show with a Start button
@@ -284,7 +278,7 @@ async fn index(
     };
 
     // Show the list of files
-    match state.templates.render("list", &ListResults {
+    Ok((response.body(()).unwrap(), Html::from(state.templates.render("list", &ListResults {
         canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
         domain: &state.options.domain,
         files,
@@ -295,11 +289,7 @@ async fn index(
         subdomains: state.options.subdomains,
         title: Some(base_filename.to_string()),
         ..Default::default()
-    }) {
-        Ok(html) => (response.body(()).unwrap(), Html::from(html)).into_response(),
-        //Ok(html) => finish_response(response, Html::from(html)),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected template error {:#?}", e)).into_response(),
-    }
+    })?)).into_response())
 }
 
 #[derive(Serialize)]
@@ -340,17 +330,17 @@ async fn extract_file(
     RawQuery(raw_query): RawQuery,
     State(state): State<UnboxerAppState<'_>>,
     request: Request<Body>,
-) -> impl IntoResponse {
+) -> Result<Response, UnboxerError> {
     // Check we have a valid hash
     let file_data = {
-        let index = state.archive_index.read().await;
+        let index = state.archive_index.read()?;
 
         let Some(file_data) = index.hash_to_file.get(&hash) else {
-            return (StatusCode::NOT_FOUND, format!("Unknown file hash: {}", hash)).into_response();
+            return Ok((StatusCode::NOT_FOUND, format!("Unknown file hash: {}", hash)).into_response());
         };
 
         if index.blocked_files.contains(&hash) {
-            return (StatusCode::FORBIDDEN, format!("Cannot handle file: {}", file_data.path)).into_response();
+            return Ok((StatusCode::FORBIDDEN, format!("Cannot handle file: {}", file_data.path)).into_response());
         }
 
         file_data.clone()
@@ -362,28 +352,28 @@ async fn extract_file(
         let domain = authority.host();
         let subdomains_count = domain.split('.').count().saturating_sub(state.subdomains_count);
         if subdomains_count > 1 {
-            return error_cache_year(StatusCode::BAD_REQUEST, "Too many subdomains").into_response();
+            return error_cache_year(StatusCode::BAD_REQUEST, "Too many subdomains");
         }
 
         // Safe file on subdomain
         if subdomains_count == 1 && !UNSAFE_FILES.is_match(&path)
             && !FileHash::from_str(domain.split('.').next().unwrap()).is_ok_and(|hash| ALLOWED_SUBDOMAINS.contains(&hash))
         {
-            return Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET), file_data.timestamp)).into_response();
+            return Ok(Redirect::temporary(&format!("//{}/{}/{}?lastmod={}", state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET), file_data.timestamp)).into_response());
         }
 
         // Unsafe file on main domain
         if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
-            return (
+            return Ok((
                 [(header::CACHE_CONTROL, "max-age=31536000")],
                 Redirect::permanent(&format!("//{}.{}/{}/{}", hash, state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET))),
-            ).into_response();
+            ).into_response());
         }
     }
 
     // Redirect folder views back to the index
     if path.ends_with("/") {
-        return Redirect::permanent(&format!("/?url=/if-archive/{}", utf8_percent_encode(&file_data.path, REDIRECT_FILE_SET))).into_response();
+        return Ok(Redirect::permanent(&format!("/?url=/if-archive/{}", utf8_percent_encode(&file_data.path, REDIRECT_FILE_SET))).into_response());
     }
 
     // Revalidate before opening the archive, but only after domain and folder redirects.
@@ -393,13 +383,13 @@ async fn extract_file(
         response = response.header(header::CACHE_CONTROL, "max-age=31536000");
     }
     if request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag) {
-        return response.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap();
+        return Ok(response.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap());
     }
 
     // Check the requested file is in the zip
     let details = match state.cache.get(hash).await {
         Ok(details) => details,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response(),
+        Err(e) => return Ok((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response()),
     };
     let file_id = match details.contents.get(&path) {
         Some(raw_name) => *raw_name,
@@ -410,14 +400,14 @@ async fn extract_file(
                 if UniCase::new(file) == requested_path {
                     let encoded_file = utf8_percent_encode(file, REDIRECT_FILE_SET).to_string();
                     if let Some(raw_query) = raw_query {
-                        return Redirect::temporary(&format!("/{}/{}?{}", hash, encoded_file, raw_query)).into_response();
+                        return Ok(Redirect::temporary(&format!("/{}/{}?{}", hash, encoded_file, raw_query)).into_response());
                     }
                     else {
-                        return Redirect::temporary(&format!("/{}/{}", hash, encoded_file)).into_response();
+                        return Ok(Redirect::temporary(&format!("/{}/{}", hash, encoded_file)).into_response());
                     }
                 }
             }
-            return (StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response();
+            return Ok((StatusCode::NOT_FOUND, format!("{} does not contain file {}", file_data.path, path)).into_response());
         },
     };
 
@@ -462,7 +452,7 @@ async fn extract_file(
 
     let (mime, mut charset) = match identify_mime_type(&details, &path, file_id).await {
         Ok(mime) => mime,
-        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {:#?}", err)).into_response(),
+        Err(err) => return Ok((StatusCode::INTERNAL_SERVER_ERROR, format!("Mime type detection error {:#?}", err)).into_response()),
     };
 
     // For text types try to find an encoding
@@ -485,15 +475,15 @@ async fn extract_file(
     // Pipe the unzipped file to body
     // We already have the whole body for text files
     if let Some(data) = data {
-        response.body(Body::from(data)).unwrap()
+        Ok(response.body(Body::from(data)).unwrap())
     }
     // Or else stream the output
     else {
         let body = match details.get_file_body_stream(file_id).await {
             Ok(body) => body,
-            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response(),
+            Err(err) => return Ok((StatusCode::INTERNAL_SERVER_ERROR, format!("Extraction error {:#?}", err)).into_response()),
         };
-        response.body(body).unwrap()
+        Ok(response.body(body).unwrap())
     }
 }
 
@@ -511,45 +501,43 @@ async fn recheck_index(
     Query(query): Query<RecheckQuery>,
     State(state): State<UnboxerAppState<'_>>,
     Form(form): Form<RecheckForm>,
-) -> impl IntoResponse {
+) -> Result<Response, UnboxerError> {
     if query.recheck_index.is_none() || form.key.is_none() {
-        return (StatusCode::BAD_REQUEST, "Invalid request").into_response();
+        return Ok((StatusCode::BAD_REQUEST, "Invalid request").into_response());
     }
     let key = state.options.index.recheck_key;
     if key.is_some() {
         if key != form.key {
-            return (StatusCode::UNAUTHORIZED, "Secret key does not match").into_response();
+            return Ok((StatusCode::UNAUTHORIZED, "Secret key does not match").into_response());
         }
     }
     else {
-        return (StatusCode::UNAUTHORIZED, "Rechecking is disabled").into_response();
+        return Ok((StatusCode::UNAUTHORIZED, "Rechecking is disabled").into_response());
     }
-    match state.archive_index.write().await.check_for_updates(false).await {
-        Ok(updated) => (StatusCode::OK, if updated {"Index updated"} else {"Index unchanged"}).into_response(),
-        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Error updating index {:#?}", err)).into_response(),
-    }
+    let updated = state.archive_index.check_for_updates(false).await?;
+    Ok((StatusCode::OK, if updated {"Index updated"} else {"Index unchanged"}).into_response())
 }
 
 async fn status(
     State(state): State<UnboxerAppState<'_>>,
-) -> impl IntoResponse {
-    (
+) -> Result<Response, UnboxerError> {
+    Ok((
         StatusCode::OK,
         [(header::CACHE_CONTROL, "private, no-cache, no-store")],
         Json::from(StatusResults {
             cache_entries: state.cache.len(),
-            index_files: state.archive_index.read().await.hash_to_file.len(),
+            index_files: state.archive_index.read()?.hash_to_file.len(),
             status: "ok".into(),
         })
-    )
+    ).into_response())
 }
 
-fn error_cache_year(status: StatusCode, message: &'static str) -> impl IntoResponse {
-    (
+fn error_cache_year(status: StatusCode, message: &'static str) -> Result<Response, UnboxerError> {
+    Ok((
         status,
         [(header::CACHE_CONTROL, "max-age=31536000")],
         message,
-    )
+    ).into_response())
 }
 
 async fn unboxer_middleware(

@@ -1,5 +1,8 @@
 services:
   app:
+    depends_on:
+      mock_ifarchive:
+        condition: service_started
     ports:
       - "127.0.0.1:18080:8080"
     volumes:
