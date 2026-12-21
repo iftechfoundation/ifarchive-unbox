@@ -18,7 +18,7 @@ describe('Test against the actual live IF Archive server', () => {
     test('Index page (filfre.zip)', async () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
         .expect(200)
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Type', /html/)
         .expect('ETag', /"\w+:\w+"/)
         .expect(/filfre\.exe/)
@@ -28,7 +28,7 @@ describe('Test against the actual live IF Archive server', () => {
         await server.get('/0ia9p4q5q4/helpers.ini')
         .expect(200)
         .expect('Access-Control-Allow-Origin', '*')
-        .expect('Cache-Control', 'max-age=300')
+        .expect('Cache-Control', 'max-age=1')
         .expect('Content-Encoding', /gzip/)
         .expect('Content-Type', /text\/plain; charset=(us-ascii|UTF-8|windows-1252)$/)
         .expect('ETag', /"\w+:\w+"/)

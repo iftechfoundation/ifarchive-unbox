@@ -43,7 +43,7 @@ impl Default for UnboxerOptionsCache {
     fn default() -> Self {
         UnboxerOptionsCache {
             max_size: 1_000_000_000, // 1 GB
-            max_age: 300,
+            max_age: 1,
         }
     }
 }
@@ -75,4 +75,17 @@ pub fn load_options_from_file() -> Result<UnboxerOptions, Box<dyn Error>> {
 
 fn default_archive_url() -> String {
     String::from("https://ifarchive.org/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UnboxerOptions;
+
+    #[test]
+    fn explicit_cache_max_age_is_preserved() {
+        let options: UnboxerOptions = serde_json::from_str(
+            r#"{"domain":"localhost","cache":{"max_age":300}}"#,
+        ).unwrap();
+        assert_eq!(options.cache.max_age, 300);
+    }
 }
