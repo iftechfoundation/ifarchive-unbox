@@ -16,6 +16,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use ahash::{AHashMap, AHashSet};
+use camino::{Utf8Path, Utf8PathBuf};
 use http::{header, StatusCode};
 use reqwest::Client;
 use serde::Deserialize;
@@ -23,9 +24,6 @@ use smart_default::SmartDefault;
 use tokio::{fs, task, time};
 
 use super::*;
-
-const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
-const INDEX_XML_PATH: &str = "data/Master-Index.xml";
 
 #[derive(Clone)]
 pub struct ArchiveIndex(Arc<RwLock<ArchiveIndexInner>>);
@@ -39,6 +37,8 @@ pub struct ArchiveIndexInner {
     client: Client,
     etag: String,
     index_url: String,
+    xml_path: Utf8PathBuf,
+    etag_path: Utf8PathBuf,
     #[default(_code = "Box::new(|_files: &ArchiveIndexHashToFile| ())")]
     update_callback: ArchiveIndexUpdateCallback,
 
@@ -56,17 +56,21 @@ pub struct ArchiveIndexFileData {
 }
 
 impl ArchiveIndex {
-    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<ArchiveIndex, UnboxerError> {
+    pub async fn new(client: &Client, options: &UnboxerOptions, data_dir: &Utf8Path) -> Result<ArchiveIndex, UnboxerError> {
+        let xml_path = data_dir.join("Master-Index.xml");
+        let etag_path = data_dir.join("archive-etag.txt");
         let mut etag: String = String::new();
 
         // Check if we have a saved copy of the index, and if it's out of date
-        if fs::try_exists(INDEX_XML_PATH).await? && fs::try_exists(INDEX_ETAG_PATH).await? {
-            etag = fs::read_to_string(INDEX_ETAG_PATH).await?;
+        if fs::try_exists(&xml_path).await? && fs::try_exists(&etag_path).await? {
+            etag = fs::read_to_string(&etag_path).await?;
         }
 
         let index = ArchiveIndex(Arc::new(RwLock::new(ArchiveIndexInner {
             client: client.clone(),
             etag,
+            xml_path,
+            etag_path,
             index_url: options.index.index_url.clone(),
             ..Default::default()
         })));
@@ -91,9 +95,10 @@ impl ArchiveIndex {
 
     /** Check if the IF Archive's Master-Index.xml has been updated */
     pub async fn check_for_updates(&self, startup: bool) -> Result<bool, UnboxerError> {
-        let (client, original_etag, index_url) = {
+        let (client, original_etag, index_url, xml_path, etag_path) = {
             let locked_self = self.read()?;
-            (locked_self.client.clone(), locked_self.etag.clone(), locked_self.index_url.clone())
+            (locked_self.client.clone(), locked_self.etag.clone(), locked_self.index_url.clone(),
+                locked_self.xml_path.clone(), locked_self.etag_path.clone())
         };
 
         // It would be nice to make a conditional (If-None-Match) request to Master-Index.xml, but the archive ignores the header!
@@ -114,7 +119,7 @@ impl ArchiveIndex {
         let master_index = if etag == original_etag {
             // When starting up we must parse the stored XML from data/
             if startup {
-                fs::read_to_string(INDEX_XML_PATH).await?
+                fs::read_to_string(&xml_path).await?
             }
             else {
                 return Ok(false);
@@ -130,8 +135,8 @@ impl ArchiveIndex {
         let (blocked_files, hash_to_file, path_to_hash, symlinked_dirs) = Self::parse_xml(&master_index)?;
 
         // Write the files back
-        fs::write(INDEX_ETAG_PATH, etag).await?;
-        fs::write(INDEX_XML_PATH, &master_index).await?;
+        fs::write(&etag_path, etag).await?;
+        fs::write(&xml_path, &master_index).await?;
 
         // We can now lock and update ourself
         let mut locked_self = self.write()?;
