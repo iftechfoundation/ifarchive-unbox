@@ -23,11 +23,22 @@ setup({
 
 const server = request('http://localhost:80')
 // Nginx can answer conditional requests itself. Exercise the app directly too.
-const app = request('http://127.0.0.1:18080')
-const appGet = (path: string, host = 'localhost') => app.get(path).set('Host', host)
+const appGet = (path: string, host = 'localhost') => request('http://127.0.0.1:18080').get(path).set('Host', host)
 // It doesn't actually matter which subdomain we use, so we can use the same one for different zips
 const subdomain_server = request('http://23trpo9d1a.localhost:80')
 const mock_ifarchive_server = request('http://localhost:81')
+
+const proxy_delay = () => new Promise(resolve => setTimeout(resolve, 2500))
+
+function test_cached_files(files: Array<string>) {
+    return fs.readdirSync('data/cache/').filter(file => {
+        for (const testfile of files) {
+            if (file.startsWith(testfile)) {
+                return true
+            }
+        }
+    }).length
+}
 
 describe('Homepage and indexes', () => {
     test('/', async () => {
@@ -383,36 +394,36 @@ describe('Conditional requests directly to the app', () => {
 
 describe('Nginx caching', () => {
     test('Revalidates expired indexes and subdomain files when clients request no-cache', async () => {
-        const index = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&cache-test'
-        const html = '/23trpo9d1a/SHERLOCK.HTM?cache-test'
-        const {headers} = await server.get(index).expect(200)
-        await server.get(html).expect(308)
-        await subdomain_server.get(html).expect(200)
+        const filfre_index = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&cache-test'
+        const sherlock_html = '/23trpo9d1a/SHERLOCK.HTM?cache-test'
+        const {headers: filfre_index_headers} = await server.get(filfre_index).expect(200)
+        await server.get(sherlock_html).expect(308)
+        await subdomain_server.get(sherlock_html).expect(200)
 
         // Evict Filfre and Sherlock from the app while nginx still has their responses.
         await server.get('/?url=/if-archive/games/twine/esthers.zip&cache-test').expect(200)
         await server.get('/?url=/if-archive/games/twine/empyreum.zip&cache-test').expect(200)
         const cached = fs.readdirSync('data/cache/')
-        assert(!cached.some(file => file.startsWith('0ia9p4q5q4') || file.startsWith('23trpo9d1a')))
+        assert(!test_cached_files(['0ia9p4q5q4', '23trpo9d1a']), 'Filfre and Sherlock were not evicted from the app cache')
 
         // Nginx measures freshness in whole seconds.
-        await new Promise(resolve => setTimeout(resolve, 2500))
+        await proxy_delay()
 
-        await server.get(index)
-        .set('If-None-Match', headers.etag)
+        await server.get(filfre_index)
+        .set('If-None-Match', filfre_index_headers.etag)
         .set('Pragma', 'no-cache')
         .set('Cache-Control', 'no-cache')
         .expect(304)
         .expect('X-Cache', 'REVALIDATED')
-        .expect('ETag', headers.etag)
+        .expect('ETag', filfre_index_headers.etag)
 
-        await subdomain_server.get(html)
+        await subdomain_server.get(sherlock_html)
         .set('Cache-Control', 'no-cache')
         .expect(200)
         .expect('X-Cache', 'REVALIDATED')
         .expect(/Sherlock by Melbourne House/)
 
-        await server.get(html).expect(308).expect('X-Cache', 'HIT')
+        await server.get(sherlock_html).expect(308).expect('X-Cache', 'HIT')
         assert.sameMembers(fs.readdirSync('data/cache/'), cached, 'Revalidation downloaded an archive')
     }, 15000)
 
@@ -515,28 +526,14 @@ describe('Status and updating the archive index', () => {
     })
 
     test('Cached files are deleted after the index is updated', async () => {
-        function check_cache_files() {
-            let downloaded_files = 0
-            const cached_files = fs.readdirSync('data/cache/')
-            for (const file of cached_files) {
-                if (file.startsWith('0ia9p4q5q4')) {
-                    downloaded_files++
-                }
-                if (file.startsWith('07cf36hsc8')) {
-                    downloaded_files++
-                }
-            }
-            return downloaded_files
-        }
-
         // Use fresh nginx cache keys so both downloads reach the app.
-        const filfre = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&update-test'
-        const fizmo = '/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz&update-test'
-        const {headers} = await server.get(filfre).expect(200)
-        const file = '/0ia9p4q5q4/helpers.ini'
-        const original = await appGet(file).expect(200)
-        await server.get(fizmo).expect(200)
-        assert(check_cache_files() === 2, 'Filfre and Fizmo were not downloaded')
+        const filfre_index = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&update-test'
+        const fizmo_index = '/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz&update-test'
+        const {headers: filfre_index_headers} = await server.get(filfre_index).expect(200)
+        const filfre_file = '/0ia9p4q5q4/helpers.ini'
+        const filfre_file_original = await appGet(filfre_file).expect(200)
+        await server.get(fizmo_index).expect(200)
+        assert(test_cached_files(['0ia9p4q5q4', '07cf36hsc8']) === 2, 'Filfre and Fizmo were not downloaded')
 
         // Update the index
         await mock_ifarchive_server.get('/configure?op=filfre_rawdate&val=1000').expect(200)
@@ -545,20 +542,21 @@ describe('Status and updating the archive index', () => {
         await server.post('/?recheck_index').type('form').send({key: 'key'}).expect(200)
 
         // Check the file cache again
-        assert(check_cache_files() === 0, 'Filfre and Fizmo were not deleted')
+        assert(!test_cached_files(['0ia9p4q5q4', '07cf36hsc8']), 'Filfre and Fizmo were not deleted')
 
-        const refreshed = await appGet(file).set('If-None-Match', original.headers.etag)
+        const filfre_file_refreshed = await appGet(filfre_file).set('If-None-Match', filfre_file_original.headers.etag)
         .expect(200)
         .expect(/about/)
-        assert(refreshed.headers.etag && refreshed.headers.etag !== original.headers.etag)
+        assert(filfre_file_refreshed.headers.etag && filfre_file_refreshed.headers.etag !== filfre_file_original.headers.etag, 'Filfre file ETag is not new')
 
         // Once stale, nginx must replace the changed index and stop serving the removed one.
-        await new Promise(resolve => setTimeout(resolve, 2500))
-        const updated = await server.get(filfre).set('If-None-Match', headers.etag)
+        await proxy_delay()
+
+        const filfre_index_updated = await server.get(filfre_index).set('If-None-Match', filfre_index_headers.etag)
         .expect(200)
         .expect('X-Cache', 'EXPIRED')
-        assert(updated.headers.etag && updated.headers.etag !== headers.etag)
-        await server.get(fizmo).expect(404)
+        assert(filfre_index_updated.headers.etag && filfre_index_updated.headers.etag !== filfre_index_headers.etag, 'Filfre index ETag is not new')
+        await server.get(fizmo_index).expect(404)
     }, 15000)
 })
 
