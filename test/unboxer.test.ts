@@ -557,7 +557,39 @@ describe('Status and updating the archive index', () => {
         .expect('X-Cache', 'EXPIRED')
         assert(filfre_index_updated.headers.etag && filfre_index_updated.headers.etag !== filfre_index_headers.etag, 'Filfre index ETag is not new')
         await server.get(fizmo_index).expect(404)
+
+        // Restore Fizmo in the master index
+        await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=1').expect(200)
+        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=3').expect(200)
     }, 15000)
+
+    test(`Checking the index doesn't lock all of ArchiveIndex`, async () => {
+        // Ensure Filfre is in the cache
+        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip').expect(200)
+
+        // Switch the mock server to sleep before returning requests
+        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=4').expect(200)
+        // We have to make two requests to download Master-Index.xml, so set the sleep time to 50ms
+        await mock_ifarchive_server.get('/configure?op=sleep&val=50').expect(200)
+
+        // Request both the index recheck and Filfre at the same time
+        const before = Date.now()
+        let after_filfre = 0
+        await Promise.all([
+            server.post('/?recheck_index').type('form').send({key: 'key'}).expect(200),
+            (async () => {
+                await appGet('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip').expect(200)
+                after_filfre = Date.now()
+            })(),
+        ])
+        const after_both = Date.now()
+
+        assert(after_filfre - before < 100, 'ArchiveIndex updating delays affected requests for files in the cache')
+        assert(after_both - before > 99, 'The parallel requests did not take more than 100ms')
+
+        // Revert the mock server
+        await mock_ifarchive_server.get('/configure?op=sleep&val=0').expect(200)
+    })
 })
 
 describe('Cache eviction', () => {

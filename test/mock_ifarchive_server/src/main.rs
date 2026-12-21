@@ -12,6 +12,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 #![forbid(unsafe_code)]
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
@@ -58,6 +59,7 @@ pub struct MockServerState<'a> {
     fizmo_exists: bool,
     internal_server_error: bool,
     master_index_etag: u64,
+    sleep: u64,
 }
 type MockServerStateShared<'a> = Arc<Mutex<MockServerState<'a>>>;
 
@@ -71,10 +73,17 @@ async fn mock_server_middleware(
     let response = next.run(request).await;
 
     if !url.starts_with("/configure") {
-        let state = state.lock().unwrap();
+        let (internal_server_error, sleep) = {
+            let state = state.lock().unwrap();
+            (state.internal_server_error, state.sleep)
+        };
 
-        if state.internal_server_error {
+        if internal_server_error {
             return (StatusCode::INTERNAL_SERVER_ERROR).into_response();
+        }
+
+        if sleep > 0 {
+            tokio::time::sleep(Duration::from_millis(sleep)).await;
         }
     }
 
@@ -97,6 +106,7 @@ async fn configure(
         "fizmo_exists" => state.fizmo_exists = query.val != 0,
         "internal_server_error" => state.internal_server_error = query.val != 0,
         "master_index_etag" => state.master_index_etag = query.val,
+        "sleep" => state.sleep = query.val,
         _ => return (StatusCode::BAD_REQUEST, "Unknown operation").into_response(),
     }
     (StatusCode::OK, "Ok").into_response()
@@ -111,8 +121,7 @@ async fn master_index(
 
     // Check for an ETag
     let etag = format!("\"{}\"", state.master_index_etag);
-    if request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag)
-    {
+    if request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag) {
         return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response()
     }
 
