@@ -32,6 +32,7 @@ pub struct ArchiveIndex(Arc<RwLock<ArchiveIndexInner>>);
 
 pub type ArchiveIndexHashToFile = AHashMap<FileHash, ArchiveIndexFileData>;
 pub type ArchiveIndexUpdateCallback = Box<dyn Fn(&ArchiveIndexHashToFile) + Send + Sync>;
+type ParseXmlResults = (AHashSet<FileHash>, ArchiveIndexHashToFile, AHashMap<String, ArchiveIndexFileData>, Vec<(String, String)>);
 
 #[derive(SmartDefault)]
 pub struct ArchiveIndexInner {
@@ -47,7 +48,7 @@ pub struct ArchiveIndexInner {
     pub symlinked_dirs: Vec<(String, String)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ArchiveIndexFileData {
     pub hash: FileHash,
     pub path: String,
@@ -152,7 +153,7 @@ impl ArchiveIndex {
     }
 
     /** Parse Master-Index.xml to extract the information we need from it */
-    fn parse_xml(data: &str) -> Result<(AHashSet<FileHash>, ArchiveIndexHashToFile, AHashMap<String, ArchiveIndexFileData>, Vec<(String, String)>), UnboxerError> {
+    fn parse_xml(data: &str) -> Result<ParseXmlResults, UnboxerError> {
         #[derive(Deserialize)]
         struct MasterIndex {
             file: Vec<FileData>,

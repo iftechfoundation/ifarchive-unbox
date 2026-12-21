@@ -156,12 +156,15 @@ impl ZipCache {
         download_to_file(&client, &url, &path).await?;
 
         // Create a ZipFileInner, which will handle processing the downloaded file
-        let zipfile = ZipFileInner::new(file_data, &path).await?;
+        let zipfile = Arc::new(ZipFileInner::new(&file_data, &path).await?);
 
         // Add this zipfile into the cache
+        // Except: it's very unlikely to happen, but it's possible that a file could be either updated or removed
+        // from the index while it is being downloaded. If that's the case, don't add it to the cache.
         let mut self_locked = self.lock()?;
-        let zipfile = Arc::new(zipfile);
-        let _ = self_locked.cache.put_with_weight(hash, zipfile.clone());
+        if let Some(new_file_data) = archive_index.read()?.hash_to_file.get(&hash) && new_file_data.timestamp == file_data.timestamp {
+            let _ = self_locked.cache.put_with_weight(hash, zipfile.clone());
+        }
         self_locked.pending_downloads.remove(&hash);
 
         Ok(zipfile)
@@ -209,7 +212,7 @@ pub struct ZipFileInnerData {
 }
 
 impl ZipFileInner {
-    async fn new(file_data: ArchiveIndexFileData, path: &str) -> Result<Self, UnboxerError> {
+    async fn new(file_data: &ArchiveIndexFileData, path: &str) -> Result<Self, UnboxerError> {
         // Create a ZipFileInner
         let extension = Utf8Path::new(&file_data.path).extension().unwrap().to_lowercase();
         let (archive_type, mut zipfile) = match extension.as_str() {

@@ -1,5 +1,6 @@
 import fs from 'fs'
 import request from 'supertest'
+import {Response} from 'supertest'
 import {assert, describe, test} from 'vitest'
 
 import {setup} from './setup.ts'
@@ -27,6 +28,31 @@ const subdomain_server = request('http://23trpo9d1a.localhost:80')
 const mock_ifarchive_server = request('http://localhost:81')
 
 const proxy_delay = () => new Promise(resolve => setTimeout(resolve, 2500))
+
+async function fill_cache() {
+    await appGet('/?url=/if-archive/games/twine/esthers.zip&cache-test').expect(200)
+    await appGet('/?url=/if-archive/games/twine/empyreum.zip&cache-test').expect(200)
+}
+
+// To start a slow request we trigger the download then wrap it in another promise
+function start_slow_request(url: string): Promise<Response> {
+    return new Promise((resolve, reject) => appGet(url).then(res => {
+        if (res.ok) {resolve(res)}
+        else {reject(res)}
+    }).catch(reject))
+}
+
+async function update_master_index(update_etag = true) {
+    if (update_etag) {
+        await update_master_index_etag()
+    }
+    return server.post('/?recheck_index').type('form').send({key: 'key'}).expect(200)
+}
+
+let master_index_etag_version = 1
+async function update_master_index_etag() {
+    return mock_ifarchive_server.get(`/configure?op=master_index_etag&val=${master_index_etag_version++}`).expect(200)
+}
 
 function test_cached_files(files: Array<string>) {
     return fs.readdirSync('data/cache/').filter(file => {
@@ -399,8 +425,7 @@ describe('Nginx caching', () => {
         await subdomain_server.get(sherlock_html).expect(200)
 
         // Evict Filfre and Sherlock from the app while nginx still has their responses.
-        await server.get('/?url=/if-archive/games/twine/esthers.zip&cache-test').expect(200)
-        await server.get('/?url=/if-archive/games/twine/empyreum.zip&cache-test').expect(200)
+        await fill_cache()
         const cached = fs.readdirSync('data/cache/')
         assert(!test_cached_files(['0ia9p4q5q4', '23trpo9d1a']), 'Filfre and Sherlock were not evicted from the app cache')
 
@@ -514,7 +539,7 @@ describe('Status and updating the archive index', () => {
     })
 
     test('Check the index (changed)', async () => {
-        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=1').expect(200)
+        await update_master_index_etag()
 
         await server.post('/?recheck_index')
         .type('form')
@@ -536,8 +561,7 @@ describe('Status and updating the archive index', () => {
         // Update the index
         await mock_ifarchive_server.get('/configure?op=filfre_rawdate&val=1000').expect(200)
         await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=0').expect(200)
-        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=2').expect(200)
-        await server.post('/?recheck_index').type('form').send({key: 'key'}).expect(200)
+        await update_master_index()
 
         // Check the file cache again
         assert(!test_cached_files(['0ia9p4q5q4', '07cf36hsc8']), 'Filfre and Fizmo were not deleted')
@@ -558,7 +582,7 @@ describe('Status and updating the archive index', () => {
 
         // Restore Fizmo in the master index
         await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=1').expect(200)
-        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=3').expect(200)
+        await update_master_index()
     }, 15000)
 
     test(`Checking the index doesn't lock all of ArchiveIndex`, async () => {
@@ -566,7 +590,7 @@ describe('Status and updating the archive index', () => {
         await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip').expect(200)
 
         // Switch the mock server to sleep before returning requests
-        await mock_ifarchive_server.get('/configure?op=master_index_etag&val=4').expect(200)
+        await update_master_index_etag()
         // We have to make two requests to download Master-Index.xml, so set the sleep time to 50ms
         await mock_ifarchive_server.get('/configure?op=sleep&val=50').expect(200)
 
@@ -574,7 +598,7 @@ describe('Status and updating the archive index', () => {
         const before = Date.now()
         let after_filfre = 0
         await Promise.all([
-            server.post('/?recheck_index').type('form').send({key: 'key'}).expect(200),
+            update_master_index(false),
             (async () => {
                 await appGet('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip').expect(200)
                 after_filfre = Date.now()
@@ -661,5 +685,36 @@ describe('Errors', () => {
         .type('form')
         .expect(400)
         .expect('Invalid request')
+    })
+})
+
+describe('Edge cases', () => {
+    test(`If while a file's archive index entry is updated while it's being downloaded, don't cache it`, async () => {
+        // Start by ensuring Filfre/Fizmo aren't in the cache to begin with
+        await fill_cache()
+        assert(!test_cached_files(['0ia9p4q5q4', '07cf36hsc8']), 'Filfre or Fizmo were cached')
+
+        // Make the mock server slow
+        await mock_ifarchive_server.get('/configure?op=sleep&val=100').expect(200)
+        // Request Fiflre and Fizmo but do not await them
+        const filfre_request = start_slow_request('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip')
+        const fizmo_request = start_slow_request('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz')
+        // Make the mock server fast again
+        await mock_ifarchive_server.get('/configure?op=sleep&val=0').expect(200)
+
+        // Update the Master-Index
+        await mock_ifarchive_server.get('/configure?op=filfre_rawdate&val=2000').expect(200)
+        await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=0').expect(200)
+        await update_master_index()
+
+        // Now we can await the requests
+        await Promise.all([filfre_request, fizmo_request])
+
+        // Check that Filfre and Fizmo are no longer cached
+        assert(!test_cached_files(['0ia9p4q5q4', '07cf36hsc8']), 'Filfre or Fizmo were cached')
+
+        // Revert Fizmo in the master index
+        await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=1').expect(200)
+        await update_master_index()
     })
 })
