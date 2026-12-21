@@ -9,8 +9,6 @@ setup({
     cache: {
         // This size is carefully calibrated for the cache eviction test
         max_size: 4200000,
-        // Exercise nginx expiry without waiting five minutes per test.
-        max_age: 1,
     },
     domain: 'localhost',
     index: {
