@@ -555,11 +555,16 @@ pub mod test {
         })));
 
         let files = [
+            "download-tools/unix/sciibin-3.1.tar.Z",
             "games/ink/A Woman's Duty.zip",
+            "games/pc/adv350de.zip",
+            "games/pc/mansion-19.2.tar.gz",
             "games/pc/spanish/zoo.zip",
             "games/source/inform/eliza.zip",
             "games/zcode/russian/metamorpR.zip",
             "infocom/interpreters/filfre/filfre.zip",
+            "infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz",
+            "programming/editors/inform.xml.tgz",
         ];
         for file in files {
             cache.add_local(FileHash::from_path(file), &format!("../test/test-files/{}", file)).await.unwrap();

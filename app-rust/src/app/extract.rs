@@ -196,3 +196,72 @@ pub async fn extract_file(
         Ok(response.body(body).unwrap())
     }
 }
+
+#[cfg(test)]
+mod test {
+    use axum_test::TestServer;
+    use rstest::*;
+    use crate::app::test::test_server;
+    use super::*;
+
+// TODO: check gzip encoding
+// Particular if https://github.com/JosephLenton/axum-test/issues/219 is ever implemented
+
+    pub mod formats {
+        use super::*;
+
+        #[rstest]
+        #[tokio::test]
+        async fn zip(#[future] test_server: TestServer) {
+            test_server.await.get("/0ia9p4q5q4/helpers.ini")
+                .await
+                .assert_status_ok()
+                .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .assert_header(header::CACHE_CONTROL, "max-age=1")
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+                .assert_contains_header(header::ETAG)
+                .assert_text_contains("about");
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn zip_implode(#[future] test_server: TestServer) {
+            test_server.await.get("/2henxb723r/TEXT.TXT")
+                .await
+                .assert_status_ok()
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+                .assert_text_contains("1,YOU ARE STANDING AT THE END OF A ROAD BEFORE A SMALL BRICK BUILDING.");
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn zip_shrink(#[future] test_server: TestServer) {
+            test_server.await.get("/2henxb723r/YES.FOR")
+                .await
+                .assert_status_ok()
+                .assert_header(header::CONTENT_TYPE, "text/x-fortran; charset=UTF-8")
+                .assert_text_contains("C  CALL YESX (BELOW) WITH MESSAGES FROM SECTION 6.");
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn tar_gz(#[future] test_server: TestServer) {
+            test_server.await.get("/07cf36hsc8/fizmo-0.6.1/README.txt")
+                .await
+                .assert_status_ok()
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+                .assert_text_contains(r#"Fizmo is a Z-Machine interpreter ("Fizmo Interprets Z-Machine Opcodes")"#);
+        }
+
+        #[rstest]
+        #[tokio::test]
+        #[allow(non_snake_case)]
+        async fn tar_Z(#[future] test_server: TestServer) {
+            test_server.await.get("/0ec66tdek2/README")
+                .await
+                .assert_status_ok()
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+                .assert_text_contains("sciibin  - view and extract from binscii files");
+        }
+    }
+}
