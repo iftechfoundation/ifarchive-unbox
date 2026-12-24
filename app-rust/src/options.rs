@@ -26,7 +26,9 @@ pub struct UnboxerOptions {
     pub cache: UnboxerOptionsCache,
     pub domain: String,
     pub index: UnboxerOptionsIndex,
+    #[default = true]
     pub subdomains: bool,
+    #[default = true]
     pub open_file_of_same_type: bool,
 }
 

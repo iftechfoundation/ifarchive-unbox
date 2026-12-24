@@ -160,7 +160,6 @@ pub mod test {
         let router = TEST_APP.get_or_init(async || {
             setup_router(&test_archive_index_static, &test_zip_cache.await, &UnboxerOptions {
                 domain: String::from("localhost"),
-                subdomains: true,
                 ..Default::default()
             })
         }).await.clone();

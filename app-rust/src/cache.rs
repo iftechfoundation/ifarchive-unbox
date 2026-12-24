@@ -558,6 +558,7 @@ pub mod test {
             "games/ink/A Woman's Duty.zip",
             "games/pc/spanish/zoo.zip",
             "games/source/inform/eliza.zip",
+            "games/zcode/russian/metamorpR.zip",
             "infocom/interpreters/filfre/filfre.zip",
         ];
         for file in files {

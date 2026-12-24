@@ -257,12 +257,17 @@ struct ListResults<'a> {
 }
 
 #[cfg(test)]
+use axum_test::TestServer;
+#[cfg(test)]
+use rstest::*;
+#[cfg(test)]
+use serde_json::json;
+#[cfg(test)]
+use crate::app::test::test_server;
+
+#[cfg(test)]
 pub mod test_indexes {
-    use axum_test::TestServer;
-    use http::header;
-    use rstest::*;
-    use serde_json::json;
-    use crate::app::test::test_server;
+    use super::*;
 
     #[rstest]
     #[tokio::test]
@@ -345,5 +350,80 @@ pub mod test_indexes {
             .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
             .assert_text_contains(r#"<link rel="canonical" href="//localhost/?url=/if-archive/infocom/interpreters/filfre/filfre.zip">"#)
             .assert_text_contains(r#"Contents of <a href="https://ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip">infocom/interpreters/filfre/filfre.zip</a>"#);
+    }
+}
+
+#[cfg(test)]
+pub mod test_search {
+    use super::*;
+
+    #[rstest]
+    #[tokio::test]
+    async fn index_has_open_button(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains(r#"<button class="Button StartButton" type="submit">Open Filfre.html</button>"#);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn search_results(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains("Files matching unicode in")
+            .assert_text_contains("unicode1.dat")
+            .assert_text_contains("See all files");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn search_json(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode&json").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "application/json")
+            .assert_json(&json!({
+                "files": ["unicode1.dat", "unicode2.dat", "unicode3.dat", "unicode4.dat"],
+                "hash": "0ia9p4q5q4",
+            }));
+    }
+}
+
+#[cfg(test)]
+pub mod test_open {
+    use super::*;
+
+    #[rstest]
+    #[tokio::test]
+    async fn open_exact(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=helpers.ini").await
+            .assert_status(StatusCode::PERMANENT_REDIRECT)
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::LOCATION, "/0ia9p4q5q4/helpers.ini");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn open_wrong_case(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=HELPERS.ini").await
+            .assert_status(StatusCode::PERMANENT_REDIRECT)
+            .assert_header(header::LOCATION, "/0ia9p4q5q4/helpers.ini");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn open_same_type(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=index.html").await
+            .assert_status(StatusCode::TEMPORARY_REDIRECT)
+            .assert_header(header::LOCATION, "/0ia9p4q5q4/Filfre.html");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn open_unicode(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/games/zcode/russian/metamorpR.zip&open=Варианты%20Прохождения.txt").await
+            .assert_status(StatusCode::PERMANENT_REDIRECT)
+            .assert_header(header::LOCATION, "/1uocvi9esl/%D0%92%D0%B0%D1%80%D0%B8%D0%B0%D0%BD%D1%82%D1%8B%20%D0%9F%D1%80%D0%BE%D1%85%D0%BE%D0%B6%D0%B4%D0%B5%D0%BD%D0%B8%D1%8F.txt");
     }
 }
