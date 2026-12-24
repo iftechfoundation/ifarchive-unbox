@@ -142,3 +142,28 @@ async fn unboxer_middleware(
     response.headers_mut().entry(header::CACHE_CONTROL).or_insert(default_age);
     response
 }
+
+#[cfg(test)]
+pub mod test {
+    use axum_test::TestServer;
+    use rstest::*;
+    use tokio::sync::OnceCell;
+    use crate::archive_index::test::test_archive_index_static;
+    use crate::cache::test::test_zip_cache;
+    use super::*;
+
+    static TEST_APP: OnceCell<Router> = OnceCell::const_new();
+
+    /** A test app based on local files */
+    #[fixture]
+    pub async fn test_server(test_archive_index_static: ArchiveIndex, #[future] test_zip_cache: ZipCache) -> TestServer {
+        let router = TEST_APP.get_or_init(async || {
+            setup_router(&test_archive_index_static, &test_zip_cache.await, &UnboxerOptions {
+                domain: String::from("localhost"),
+                subdomains: true,
+                ..Default::default()
+            })
+        }).await.clone();
+        TestServer::new(router)
+    }
+}

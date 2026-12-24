@@ -255,3 +255,95 @@ struct ListResults<'a> {
     subdomains: bool,
     title: Option<String>,
 }
+
+#[cfg(test)]
+pub mod test_indexes {
+    use axum_test::TestServer;
+    use http::header;
+    use rstest::*;
+    use serde_json::json;
+    use crate::app::test::test_server;
+
+    #[rstest]
+    #[tokio::test]
+    async fn homepage(#[future] test_server: TestServer) {
+        test_server.await.get("/").await
+            .assert_status_ok()
+            .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains("IF Archive Unboxing Service");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn basic_index(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip").await
+            .assert_status_ok()
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_contains_header(header::ETAG)
+            .assert_text_contains("filfre.exe");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn index_json(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json").await
+            .assert_status_ok()
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "application/json")
+            .assert_contains_header(header::ETAG)
+            .assert_json(&json!({
+                "files": ["Filfre.html", "bass.dll", "beyzork.fon", "filfre.exe", "filfre.ico", "helpers.ini",
+                    "unicode1.dat", "unicode2.dat", "unicode3.dat", "unicode4.dat", "verbs1.ini", "verbs2.ini"],
+                "hash": "0ia9p4q5q4",
+            }));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn trims_url(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=+https://www.ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip+").await
+            .assert_status_ok()
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_contains_header(header::ETAG)
+            .assert_text_contains("filfre.exe");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn encodes_url_unsafe_characters(#[future] test_server: TestServer) {
+        let test_server = test_server.await;
+        test_server.get("/?url=/if-archive/games/pc/spanish/zoo.zip").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains(r#"<a href="/0impc5w62r/G%23ZOO.0">G#ZOO.0</a>"#);
+
+        test_server.get("/?url=/if-archive/games/ink/A+Woman's+Duty.zip").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains(r#"<a href="//26kcyupiop.localhost/26kcyupiop/A%20Woman%27s%20Duty/index.html">A Woman&#x27;s Duty/index.html</a>"#);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn symlinked_file(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/games/zcode/eliza.zip").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains(r#"<link rel="canonical" href="//localhost/?url=/if-archive/games/source/inform/eliza.zip">"#)
+            .assert_text_contains(r#"Contents of <a href="https://ifarchive.org/if-archive/games/source/inform/eliza.zip">games/source/inform/eliza.zip</a>"#);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn symlinked_folder(#[future] test_server: TestServer) {
+        test_server.await.get("/?url=/if-archive/interpreters-infocom-zcode/filfre/filfre.zip").await
+            .assert_status_ok()
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains(r#"<link rel="canonical" href="//localhost/?url=/if-archive/infocom/interpreters/filfre/filfre.zip">"#)
+            .assert_text_contains(r#"Contents of <a href="https://ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip">infocom/interpreters/filfre/filfre.zip</a>"#);
+    }
+}

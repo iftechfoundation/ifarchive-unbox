@@ -14,5 +14,6 @@ jobs:
           echo "GID=$(id -g)" >> $GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy
+      - run: cargo test -p ifarchive-unbox
       - run: cd test && npm install
       - run: ./test/runtests.sh

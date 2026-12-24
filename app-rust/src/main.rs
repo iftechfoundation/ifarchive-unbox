@@ -28,6 +28,9 @@ use templates::*;
 #[tokio::main]
 async fn main() {
     let options = options::load_options_from_file().unwrap();
+    if options.domain.is_empty() {
+        panic!("The domain option must be specified");
+    }
 
     let client = reqwest::Client::new();
 

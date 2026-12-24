@@ -27,7 +27,7 @@ use super::*;
 const INDEX_ETAG_PATH: &str = "data/archive-etag.txt";
 const INDEX_XML_PATH: &str = "data/Master-Index.xml";
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct ArchiveIndex(Arc<RwLock<ArchiveIndexInner>>);
 
 pub type ArchiveIndexHashToFile = AHashMap<FileHash, ArchiveIndexFileData>;
@@ -261,5 +261,25 @@ impl Deref for ArchiveIndex {
     type Target = Arc<RwLock<ArchiveIndexInner>>;
     fn deref(&self) -> &Self::Target {
         &self.0
+    }
+}
+
+#[cfg(test)]
+pub mod test {
+    use rstest::*;
+    use super::*;
+
+    /** A static archive index that doesn't check for updates */
+    #[fixture]
+    pub fn test_archive_index_static() -> ArchiveIndex {
+        let (blocked_files, hash_to_file, path_to_hash, symlinked_dirs) = ArchiveIndex::parse_xml(include_str!("../../test/test-files/Master-Index.xml")).unwrap();
+
+        ArchiveIndex(Arc::new(RwLock::new(ArchiveIndexInner {
+            blocked_files,
+            hash_to_file,
+            path_to_hash,
+            symlinked_dirs,
+            ..Default::default()
+        })))
     }
 }

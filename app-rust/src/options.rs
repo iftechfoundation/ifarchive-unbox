@@ -14,56 +14,42 @@ use std::fs::File;
 use std::io::BufReader;
 
 use serde::Deserialize;
+use smart_default::SmartDefault;
 
 const OPTIONS_JSON_PATH: &str = "data/options.json";
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize, SmartDefault)]
+#[serde(default)]
 pub struct UnboxerOptions {
-    #[serde(default = "default_archive_url")]
+    #[default = "https://ifarchive.org/"]
     pub archive_url: String,
-    #[serde(default)]
     pub cache: UnboxerOptionsCache,
     pub domain: String,
-    #[serde(default)]
     pub index: UnboxerOptionsIndex,
-    #[serde(default)]
     pub subdomains: bool,
-    #[serde(default)]
     pub open_file_of_same_type: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, SmartDefault)]
 #[serde(default)]
 pub struct UnboxerOptionsCache {
+    /** Maximum cache size in bytes */
+    #[default = 1_000_000_000] // 1 GB
     pub max_size: usize,
-    pub max_age: u32, // Default HTTP cache lifetime in seconds
+    #[default = 1] // 1 GB
+    /** Default HTTP cache lifetime in seconds */
+    pub max_age: u32,
 }
 
-impl Default for UnboxerOptionsCache {
-    fn default() -> Self {
-        UnboxerOptionsCache {
-            max_size: 1_000_000_000, // 1 GB
-            max_age: 1,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, SmartDefault)]
 #[serde(default)]
 pub struct UnboxerOptionsIndex {
+    #[default = "https://ifarchive.org/indexes/Master-Index.xml"]
     pub index_url: String,
     pub recheck_key: Option<String>,
+    #[default = 5]
+    /** Cache rechecking period in minutes */
     pub recheck_period: u64,
-}
-
-impl Default for UnboxerOptionsIndex {
-    fn default() -> Self {
-        UnboxerOptionsIndex {
-            index_url: String::from("https://ifarchive.org/indexes/Master-Index.xml"),
-            recheck_key: None,
-            recheck_period: 5,
-        }
-    }
 }
 
 pub fn load_options_from_file() -> Result<UnboxerOptions, Box<dyn Error>> {
@@ -71,10 +57,6 @@ pub fn load_options_from_file() -> Result<UnboxerOptions, Box<dyn Error>> {
     let reader = BufReader::new(file);
     let options = serde_json::from_reader(reader)?;
     Ok(options)
-}
-
-fn default_archive_url() -> String {
-    String::from("https://ifarchive.org/")
 }
 
 #[cfg(test)]

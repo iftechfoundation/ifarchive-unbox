@@ -155,6 +155,7 @@ impl ZipCache {
         response
     }
 
+    #[allow(clippy::wrong_self_convention)]
     async fn into_download_inner(&self, hash: FileHash, dest_path: &str) -> Result<ZipFile, UnboxerError> {
         let (archive_index, archive_url, client) = {
             let self_locked = self.lock()?;
@@ -182,6 +183,17 @@ impl ZipCache {
         }
 
         Ok(zipfile)
+    }
+
+    /** Add a file from a local (pre-downloaded) file */
+    #[cfg(test)]
+    async fn add_local(&self, hash: FileHash, dest_path: &str) -> Result<(), UnboxerError> {
+        let archive_index = self.lock()?.archive_index.clone();
+        let file_data = archive_index.read()?.hash_to_file.get(&hash).unwrap().clone();
+        let mut zipfile = ZipFileInner::new(&file_data, dest_path).await?;
+        zipfile.local_file = true;
+        let _ = self.lock()?.cache.put_with_weight(hash, Arc::new(zipfile));
+        Ok(())
     }
 }
 
@@ -223,6 +235,7 @@ pub struct ZipFileInnerData {
     /** A hash of normalised file names to a file ID */
     pub contents: Arc<AHashMap<String, usize>>,
     pub length: u64,
+    local_file: bool,
     /** The path of this file in the file system (ie, the hash without file extension) */
     path: String,
     timestamp: u64,
@@ -264,7 +277,9 @@ impl ZipFileInner {
 
 impl Drop for ZipFileInnerData {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if !self.local_file {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -514,5 +529,41 @@ impl Deref for ZipFileZip {
 impl DerefMut for ZipFileZip {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
+    }
+}
+
+#[cfg(test)]
+pub mod test {
+    use rstest::*;
+    use crate::archive_index::test::test_archive_index_static;
+    use super::*;
+
+    /** A test ZipCache with some files loaded locally */
+    #[fixture]
+    pub async fn test_zip_cache(test_archive_index_static: ArchiveIndex) -> ZipCache {
+        let cache = ZipCache(Arc::new(Mutex::new(ZipCacheInner {
+            archive_index: test_archive_index_static.clone(),
+            archive_url: UnboxerOptions::default().archive_url,
+            cache: CLruCache::with_config(
+                CLruCacheConfig::new(NonZeroUsize::new(UnboxerOptionsCache::default().max_size).unwrap())
+                .with_hasher(RandomState::new())
+                .with_scale(ZipFileScale),
+            ),
+            client: reqwest::Client::new(),
+            download_counter: 0,
+            pending_downloads: AHashMap::new(),
+        })));
+
+        let files = [
+            "games/ink/A Woman's Duty.zip",
+            "games/pc/spanish/zoo.zip",
+            "games/source/inform/eliza.zip",
+            "infocom/interpreters/filfre/filfre.zip",
+        ];
+        for file in files {
+            cache.add_local(FileHash::from_path(file), &format!("../test/test-files/{}", file)).await.unwrap();
+        }
+
+        cache
     }
 }
