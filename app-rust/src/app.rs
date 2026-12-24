@@ -151,10 +151,7 @@ async fn index(
     }
 
     // Get details about this zip file from the cache (downloading it if needed)
-    let details = match state.cache.get(file_data.hash).await {
-        Ok(details) => details,
-        Err(e) => return Ok((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response()),
-    };
+    let details = state.cache.get(file_data.hash).await?;
     let mut files: Vec<String> = details.contents.keys().cloned().collect();
     files.sort();
 
@@ -387,10 +384,7 @@ async fn extract_file(
     }
 
     // Check the requested file is in the zip
-    let details = match state.cache.get(hash).await {
-        Ok(details) => details,
-        Err(e) => return Ok((StatusCode::INTERNAL_SERVER_ERROR, format!("Unexpected cache error {:#?}", e)).into_response()),
-    };
+    let details = state.cache.get(hash).await?;
     let file_id = match details.contents.get(&path) {
         Some(raw_name) => *raw_name,
         None => {

@@ -122,7 +122,7 @@ impl ArchiveIndex {
         }
         else {
             // It's changed, so download it again
-            println!("ArchiveIndex: Master-Index.xml has changed! Updating the index {:?}", etag);
+            println!("ArchiveIndex: Master-Index.xml has changed! Updating the index for ETag: {}", etag);
             client.get(&index_url).send().await?.text().await?
         };
 

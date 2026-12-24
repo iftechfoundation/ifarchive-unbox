@@ -408,7 +408,7 @@ describe('Conditional requests directly to the app', () => {
         await mock_ifarchive_server.get('/configure?op=internal_server_error&val=1').expect(200)
         try {
             await appGet('/?url=/if-archive/games/twine/russian/Nigahiga.zip')
-            .expect(500)
+            .expect(502)
             .expect('Cache-Control', 'max-age=0')
         } finally {
             await mock_ifarchive_server.get('/configure?op=internal_server_error&val=0').expect(200)
@@ -716,5 +716,19 @@ describe('Edge cases', () => {
         // Revert Fizmo in the master index
         await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=1').expect(200)
         await update_master_index()
+    })
+
+    test(`Download errors do not result in the file being forever undownloadable`, async () => {
+        // Start by ensuring Filfre/Fizmo aren't in the cache to begin with
+        await fill_cache()
+        assert(!test_cached_files(['07cf36hsc8']), 'Filfre was cached')
+
+        // Stop Fizmo being downloaded (without being removed from the inedx) and try to download it
+        await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=0').expect(200)
+        await appGet('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz').expect(502)
+
+        // Now reenable Fizmo
+        await mock_ifarchive_server.get('/configure?op=fizmo_exists&val=1').expect(200)
+        await appGet('/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz').expect(200)
     })
 })

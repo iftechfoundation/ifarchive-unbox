@@ -137,14 +137,31 @@ impl ZipCache {
     }
 
     async fn into_download(self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
-        let (archive_index, archive_url, client, download_counter) = {
+        let download_counter = {
             let mut self_locked = self.lock()?;
             self_locked.download_counter = self_locked.download_counter.wrapping_add(1);
+            self_locked.download_counter
+        };
+        let dest_path = format!("{}{}_{:x}", CACHE_FOLDER, hash, download_counter);
+        let response = self.into_download_inner(hash, dest_path.as_str()).await;
+
+        // Remove the pending download now, no matter what happened
+        self.lock()?.pending_downloads.remove(&hash);
+        // And if it there was a problem remove the downloaded file
+        if response.is_err() {
+            let _ = fs::remove_file(dest_path.as_str()).await;
+        }
+
+        response
+    }
+
+    async fn into_download_inner(&self, hash: FileHash, dest_path: &str) -> Result<ZipFile, UnboxerError> {
+        let (archive_index, archive_url, client) = {
+            let self_locked = self.lock()?;
             (
                 self_locked.archive_index.clone(),
                 self_locked.archive_url.clone(),
                 self_locked.client.clone(),
-                self_locked.download_counter,
             )
         };
 
@@ -152,20 +169,17 @@ impl ZipCache {
         let file_data = archive_index.read()?.hash_to_file.get(&hash).unwrap().clone();
         // Download the file
         let url = format!("{}if-archive/{}", archive_url, file_data.path);
-        let path = format!("{}{}_{:x}", CACHE_FOLDER, hash, download_counter);
-        download_to_file(&client, &url, &path).await?;
+        download_to_file(&client, &url, dest_path).await?;
 
         // Create a ZipFileInner, which will handle processing the downloaded file
-        let zipfile = Arc::new(ZipFileInner::new(&file_data, &path).await?);
+        let zipfile = Arc::new(ZipFileInner::new(&file_data, dest_path).await?);
 
         // Add this zipfile into the cache
         // Except: it's very unlikely to happen, but it's possible that a file could be either updated or removed
         // from the index while it is being downloaded. If that's the case, don't add it to the cache.
-        let mut self_locked = self.lock()?;
         if let Some(new_file_data) = archive_index.read()?.hash_to_file.get(&hash) && new_file_data.timestamp == file_data.timestamp {
-            let _ = self_locked.cache.put_with_weight(hash, zipfile.clone());
+            let _ = self.lock()?.cache.put_with_weight(hash, zipfile.clone());
         }
-        self_locked.pending_downloads.remove(&hash);
 
         Ok(zipfile)
     }
@@ -180,12 +194,15 @@ impl WeightScale<FileHash, ZipFile> for ZipFileScale {
 
 pub type ZipFile = Arc<ZipFileInner>;
 
+#[derive(Debug)]
 #[enum_dispatch]
 pub enum ZipFileInner {
     TarGz(ZipFileTarGz),
     Zip(ZipFileZip),
 }
+#[derive(Debug)]
 pub struct ZipFileTarGz (ZipFileInnerData);
+#[derive(Debug)]
 pub struct ZipFileZip (ZipFileInnerData);
 
 #[enum_dispatch(ZipFileInner)]

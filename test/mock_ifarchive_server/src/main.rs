@@ -73,10 +73,14 @@ async fn mock_server_middleware(
     let response = next.run(request).await;
 
     if !url.starts_with("/configure") {
-        let (internal_server_error, sleep) = {
+        let (fizmo_exists, internal_server_error, sleep) = {
             let state = state.lock().unwrap();
-            (state.internal_server_error, state.sleep)
+            (state.fizmo_exists, state.internal_server_error, state.sleep)
         };
+
+        if !fizmo_exists && url == "/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz" {
+            return (StatusCode::NOT_FOUND).into_response();
+        }
 
         if internal_server_error {
             return (StatusCode::INTERNAL_SERVER_ERROR).into_response();

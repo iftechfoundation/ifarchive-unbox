@@ -28,16 +28,21 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 /** An error of the IF Archive Unboxing server */
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum UnboxerError {
+    // First our custom app errors
+    #[error("Error downloading from the IF Archive")]
+    Download,
+    #[error("Master-Index.xml had no ETag header")]
+    MasterIndexNoETag,
+    #[error("Master-Index.xml had unexpected status: {code}")]
+    MasterIndexUnexpectedStatus {code: StatusCode},
+
+    // And then wrap some other errors
     #[error("HTTP header error")]
     HttpHeader(#[from] Arc<http::header::ToStrError>),
     #[error("io error")]
     Io(#[from] Arc<std::io::Error>),
     #[error("tokio join error")]
     Join(#[from] Arc<tokio::task::JoinError>),
-    #[error("Master-Index.xml had no ETag header")]
-    MasterIndexNoETag,
-    #[error("Master-Index.xml had unexpected status: {code}")]
-    MasterIndexUnexpectedStatus {code: StatusCode},
     #[error("a mutex was poisoned")]
     Poison,
     #[error("quick-xml deserialize error")]
@@ -79,7 +84,10 @@ impl<T> From<PoisonError<T>> for UnboxerError {
 
 impl IntoResponse for UnboxerError {
     fn into_response(self) -> Response {
-        (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()).into_response()
+        (match self {
+            UnboxerError::Download => StatusCode::BAD_GATEWAY,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        }, self.to_string()).into_response()
     }
 }
 
@@ -157,6 +165,9 @@ pub async fn download_to_file(client: &Client, url: &str, dest: &str) -> Result<
     let file = File::create(dest).await?;
     let mut writer = BufWriter::new(file);
     let response = client.get(url).send().await?;
+    if response.status() != StatusCode::OK {
+        return Err(UnboxerError::Download);
+    }
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         tokio::io::copy(&mut chunk?.as_ref(), &mut writer).await?;
