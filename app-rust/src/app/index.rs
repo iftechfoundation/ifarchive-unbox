@@ -259,12 +259,15 @@ struct ListResults<'a> {
 #[cfg(test)]
 mod test {
     use axum_test::TestServer;
+    use http::HeaderValue;
     use rstest::*;
     use serde_json::json;
     use crate::app::test::test_server;
     use super::*;
 
-    pub mod indexes {
+    const FILFRE_INDEX: &str = "/?url=/if-archive/infocom/interpreters/filfre/filfre.zip";
+
+    pub mod index {
         use super::*;
 
         #[rstest]
@@ -280,8 +283,8 @@ mod test {
 
         #[rstest]
         #[tokio::test]
-        async fn basic_index(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip").await
+        async fn basic(#[future] test_server: TestServer) {
+            test_server.await.get(FILFRE_INDEX).await
                 .assert_status_ok()
                 .assert_header(header::CACHE_CONTROL, "max-age=1")
                 .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -291,7 +294,7 @@ mod test {
 
         #[rstest]
         #[tokio::test]
-        async fn index_json(#[future] test_server: TestServer) {
+        async fn json(#[future] test_server: TestServer) {
             test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&json").await
                 .assert_status_ok()
                 .assert_header(header::CACHE_CONTROL, "max-age=1")
@@ -316,38 +319,33 @@ mod test {
         }
 
         #[rstest]
+        #[case::zoo("games/pc/spanish/zoo.zip", r#"<a href="/0impc5w62r/G%23ZOO.0">G#ZOO.0</a>"#)]
+        #[case::a_womans_duty("games/ink/A+Woman's+Duty.zip", r#"<a href="//26kcyupiop.localhost/26kcyupiop/A%20Woman%27s%20Duty/index.html">A Woman&#x27;s Duty/index.html</a>"#)]
         #[tokio::test]
-        async fn encodes_url_unsafe_characters(#[future] test_server: TestServer) {
-            let test_server = test_server.await;
-            test_server.get("/?url=/if-archive/games/pc/spanish/zoo.zip").await
+        async fn encodes_url_unsafe_characters(#[future] test_server: TestServer, #[case] path: &str, #[case] link_html: &str) {
+            test_server.await.get(&format!("/?url=/if-archive/{}", path)).await
                 .assert_status_ok()
                 .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains(r#"<a href="/0impc5w62r/G%23ZOO.0">G#ZOO.0</a>"#);
-
-            test_server.get("/?url=/if-archive/games/ink/A+Woman's+Duty.zip").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains(r#"<a href="//26kcyupiop.localhost/26kcyupiop/A%20Woman%27s%20Duty/index.html">A Woman&#x27;s Duty/index.html</a>"#);
+                .assert_text_contains(link_html);
         }
 
         #[rstest]
+        #[case::file("games/zcode/eliza.zip", vec![
+            r#"<link rel="canonical" href="//localhost/?url=/if-archive/games/source/inform/eliza.zip">"#,
+            r#"Contents of <a href="https://ifarchive.org/if-archive/games/source/inform/eliza.zip">games/source/inform/eliza.zip</a>"#
+        ])]
+        #[case::folder("interpreters-infocom-zcode/filfre/filfre.zip", vec![
+            r#"<link rel="canonical" href="//localhost/?url=/if-archive/infocom/interpreters/filfre/filfre.zip">"#,
+            r#"Contents of <a href="https://ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip">infocom/interpreters/filfre/filfre.zip</a>"#
+        ])]
         #[tokio::test]
-        async fn symlinked_file(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/games/zcode/eliza.zip").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains(r#"<link rel="canonical" href="//localhost/?url=/if-archive/games/source/inform/eliza.zip">"#)
-                .assert_text_contains(r#"Contents of <a href="https://ifarchive.org/if-archive/games/source/inform/eliza.zip">games/source/inform/eliza.zip</a>"#);
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn symlinked_folder(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/interpreters-infocom-zcode/filfre/filfre.zip").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains(r#"<link rel="canonical" href="//localhost/?url=/if-archive/infocom/interpreters/filfre/filfre.zip">"#)
-                .assert_text_contains(r#"Contents of <a href="https://ifarchive.org/if-archive/infocom/interpreters/filfre/filfre.zip">infocom/interpreters/filfre/filfre.zip</a>"#);
+        async fn symlinked(#[future] test_server: TestServer, #[case] path: &str, #[case] searches: Vec<&str>) {
+            let response = test_server.await.get(&format!("/?url=/if-archive/{}", path)).await;
+            response.assert_status_ok()
+                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8");
+            for search in searches {
+                response.assert_text_contains(search);
+            }
         }
     }
 
@@ -357,7 +355,7 @@ mod test {
         #[rstest]
         #[tokio::test]
         async fn index_has_open_button(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip").await
+            test_server.await.get(FILFRE_INDEX).await
                 .assert_status_ok()
                 .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
                 .assert_text_contains(r#"<button class="Button StartButton" type="submit">Open Filfre.html</button>"#);
@@ -365,7 +363,7 @@ mod test {
 
         #[rstest]
         #[tokio::test]
-        async fn search_results(#[future] test_server: TestServer) {
+        async fn results(#[future] test_server: TestServer) {
             test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode").await
                 .assert_status_ok()
                 .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -376,7 +374,7 @@ mod test {
 
         #[rstest]
         #[tokio::test]
-        async fn search_json(#[future] test_server: TestServer) {
+        async fn json(#[future] test_server: TestServer) {
             test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&search=unicode&json").await
                 .assert_status_ok()
                 .assert_header(header::CONTENT_TYPE, "application/json")
@@ -391,36 +389,35 @@ mod test {
         use super::*;
 
         #[rstest]
+        #[case::exact("helpers.ini", StatusCode::PERMANENT_REDIRECT, "helpers.ini")]
+        #[case::wrong_case("HELPERS.ini", StatusCode::PERMANENT_REDIRECT, "helpers.ini")]
+        #[case::same_type("index.html", StatusCode::TEMPORARY_REDIRECT, "Filfre.html")]
         #[tokio::test]
-        async fn open_exact(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=helpers.ini").await
-                .assert_status(StatusCode::PERMANENT_REDIRECT)
+        async fn open(#[future] test_server: TestServer, #[case] file: &str, #[case] expected_status: StatusCode, #[case] dest: &str) {
+            test_server.await.get(&format!("{}&open={}", FILFRE_INDEX, file)).await
+                .assert_status(expected_status)
                 .assert_header(header::CACHE_CONTROL, "max-age=1")
-                .assert_header(header::LOCATION, "/0ia9p4q5q4/helpers.ini");
+                .assert_header(header::LOCATION, format!("/0ia9p4q5q4/{}", dest));
         }
 
         #[rstest]
         #[tokio::test]
-        async fn open_wrong_case(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=HELPERS.ini").await
-                .assert_status(StatusCode::PERMANENT_REDIRECT)
-                .assert_header(header::LOCATION, "/0ia9p4q5q4/helpers.ini");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn open_same_type(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=index.html").await
-                .assert_status(StatusCode::TEMPORARY_REDIRECT)
-                .assert_header(header::LOCATION, "/0ia9p4q5q4/Filfre.html");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn open_unicode(#[future] test_server: TestServer) {
+        async fn unicode(#[future] test_server: TestServer) {
             test_server.await.get("/?url=/if-archive/games/zcode/russian/metamorpR.zip&open=Варианты%20Прохождения.txt").await
                 .assert_status(StatusCode::PERMANENT_REDIRECT)
                 .assert_header(header::LOCATION, "/1uocvi9esl/%D0%92%D0%B0%D1%80%D0%B8%D0%B0%D0%BD%D1%82%D1%8B%20%D0%9F%D1%80%D0%BE%D1%85%D0%BE%D0%B6%D0%B4%D0%B5%D0%BD%D0%B8%D1%8F.txt");
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn takes_prescedence_over_etag(#[future] test_server: TestServer) {
+            let test_server = test_server.await;
+            let response_etag = test_server.get(FILFRE_INDEX).await.header(header::ETAG);
+            test_server.get(&format!("{}&open=helpers.ini", FILFRE_INDEX))
+                .add_header(header::IF_NONE_MATCH, response_etag).await
+                .assert_status(StatusCode::PERMANENT_REDIRECT)
+                .assert_header(header::CACHE_CONTROL, "max-age=1")
+                .assert_header(header::LOCATION, format!("/0ia9p4q5q4/helpers.ini"));
         }
     }
 
@@ -445,6 +442,25 @@ mod test {
         let json: JSONResults = response.json();
         for file in files {
             assert!(json.files.contains(&file.to_string()));
+        }
+    }
+
+    #[rstest]
+    #[case::does_match(true)]
+    #[case::no_match(false)]
+    #[tokio::test]
+    async fn etag(#[future] test_server: TestServer, #[case] does_match: bool) {
+        let test_server = test_server.await;
+        let response_etag = test_server.get(FILFRE_INDEX).await.header(header::ETAG);
+        let request_etag = if does_match {&response_etag} else {&HeaderValue::from_str("\"0:0\"").unwrap()};
+        let expected_status = if does_match {StatusCode::NOT_MODIFIED} else {StatusCode::OK};
+        let response = test_server.get(FILFRE_INDEX)
+            .add_header(header::IF_NONE_MATCH, request_etag).await;
+        response.assert_status(expected_status)
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::ETAG, &response_etag);
+        if does_match {
+            response.assert_text("");
         }
     }
 }

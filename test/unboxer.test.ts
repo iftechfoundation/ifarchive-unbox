@@ -119,31 +119,6 @@ describe('Conditional requests directly to the app', () => {
     const index = '/?url=/if-archive/infocom/interpreters/filfre/filfre.zip'
     const file = '/0ia9p4q5q4/helpers.ini'
 
-    test.each([
-        [index, 'max-age=1'],
-        [file, 'max-age=1'],
-        [file + '?lastmod=1359025672', 'max-age=31536000'],
-    ])('Preserves the ETag and cache lifetime on 304 for %s', async (path, cacheControl) => {
-        const {headers} = await appGet(path).expect(200).expect('Cache-Control', cacheControl)
-        await appGet(path)
-        .set('If-None-Match', headers.etag)
-        .set('Cache-Control', 'no-cache')
-        .expect(304)
-        .expect('ETag', headers.etag)
-        .expect('Cache-Control', cacheControl)
-        .expect('')
-
-        await appGet(path).set('If-None-Match', '"0:0"').expect(200).expect('ETag', headers.etag)
-    })
-
-    test('Opening a file takes precedence over a matching index ETag', async () => {
-        const {headers} = await appGet(index).expect(200)
-        await appGet(index + '&open=helpers.ini')
-        .set('If-None-Match', headers.etag)
-        .expect(308)
-        .expect('Location', file)
-    })
-
     test('Domain and folder redirects take precedence over a matching file ETag', async () => {
         const {headers} = await appGet(file).expect(200)
         await appGet(file, '0ia9p4q5q4.localhost')

@@ -201,6 +201,7 @@ pub async fn extract_file(
 mod test {
     use axum_test::TestServer;
     use encoding_rs::WINDOWS_1251;
+    use http::HeaderValue;
     use rstest::*;
     use crate::app::test::test_server;
     use super::*;
@@ -208,11 +209,13 @@ mod test {
 // TODO: check gzip encoding
 // Particularly if https://github.com/JosephLenton/axum-test/issues/219 is ever implemented
 
+    const FILFRE_HELPERS_INI: &str = "/0ia9p4q5q4/helpers.ini";
+
     #[rstest]
     #[case::tar_gz("/07cf36hsc8/fizmo-0.6.1/README.txt", "plain", "Fizmo is a Z-Machine interpreter")]
     #[allow(non_snake_case)]
     #[case::tar_Z("/0ec66tdek2/README", "plain", "sciibin  - view and extract from binscii files")]
-    #[case::zip("/0ia9p4q5q4/helpers.ini", "plain", "about")]
+    #[case::zip(FILFRE_HELPERS_INI, "plain", "about")]
     #[case::zip_implode("/2henxb723r/TEXT.TXT", "plain", "YOU ARE STANDING AT THE END OF A ROAD")]
     #[case::zip_shrink("/2henxb723r/YES.FOR", "x-fortran", "C  CALL YESX (BELOW) WITH MESSAGES FROM SECTION 6.")]
     #[tokio::test]
@@ -273,6 +276,31 @@ mod test {
                 .assert_header(header::CONTENT_TYPE, "text/plain; charset=windows-1251")
                 .assert_contains_header(header::ETAG);
             assert!(WINDOWS_1251.decode(response.as_bytes()).0.contains("Как достать свиток из трубки"));
+        }
+    }
+
+    const FILFRE_HELPERS_INI_LASTMOD: &str = "/0ia9p4q5q4/helpers.ini?lastmod=1359025672";
+
+    #[rstest]
+    #[case::does_match(true, false)]
+    #[case::no_match(false, false)]
+    #[case::does_match_lastmod(true, true)]
+    #[case::no_match_lastmod(true, true)]
+    #[tokio::test]
+    async fn etag(#[future] test_server: TestServer, #[case] does_match: bool, #[case] lastmod: bool, ) {
+        let test_server = test_server.await;
+        let url = if lastmod {FILFRE_HELPERS_INI_LASTMOD} else {FILFRE_HELPERS_INI};
+        let response_etag = test_server.get(url).await.header(header::ETAG);
+        let request_etag = if does_match {&response_etag} else {&HeaderValue::from_str("\"0:0\"").unwrap()};
+        let expected_status = if does_match {StatusCode::NOT_MODIFIED} else {StatusCode::OK};
+        let expected_cache_control = format!("max-age={}", if lastmod {31536000} else {1});
+        let response = test_server.get(url)
+            .add_header(header::IF_NONE_MATCH, request_etag).await;
+        response.assert_status(expected_status)
+            .assert_header(header::CACHE_CONTROL, expected_cache_control)
+            .assert_header(header::ETAG, &response_etag);
+        if does_match {
+            response.assert_text("");
         }
     }
 }
