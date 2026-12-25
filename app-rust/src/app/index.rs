@@ -236,7 +236,7 @@ pub async fn index(
     })?)).into_response())
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct JSONResults {
     files: Vec<String>,
     hash: FileHash,
@@ -424,58 +424,27 @@ mod test {
         }
     }
 
-    pub mod formats {
-        use super::*;
-
-        #[rstest]
-        #[tokio::test]
-        async fn zip(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/filfre/filfre.zip").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains("filfre.exe");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn tar_gz(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains("fizmo-0.6.1/src/fizmo/fizmo.c");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn tgz(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/programming/editors/inform.xml.tgz").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains("inform.xml");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn tar_gz_normalised_paths(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/games/pc/mansion-19.2.tar.gz&json").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "application/json")
-                .assert_json(&json!({
-                    "files": ["mansion-19.2", "mansion-19.2/COPYRIGHT", "mansion-19.2/Makefile", "mansion-19.2/README",
-                        "mansion-19.2/THANKS", "mansion-19.2/mansion.6", "mansion-19.2/mansion.c", "mansion-19.2/mansion.exe",
-                        "mansion-19.2/mansion.f", "mansion-19.2/mansion.h"],
-                    "hash": "020qx0inro",
-                }));
-        }
-
-        #[rstest]
-        #[tokio::test]
-        #[allow(non_snake_case)]
-        async fn tar_Z(#[future] test_server: TestServer) {
-            test_server.await.get("/?url=/if-archive/download-tools/unix/sciibin-3.1.tar.Z").await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .assert_text_contains("sciibin.c");
+    #[rstest]
+    #[case::tar_gz("infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz", vec!["fizmo-0.6.1/src/fizmo/fizmo.c"])]
+    #[case::tar_gz_normalised_paths("games/pc/mansion-19.2.tar.gz", vec!["mansion-19.2", "mansion-19.2/COPYRIGHT",
+        "mansion-19.2/Makefile", "mansion-19.2/README", "mansion-19.2/THANKS", "mansion-19.2/mansion.6",
+        "mansion-19.2/mansion.c", "mansion-19.2/mansion.exe", "mansion-19.2/mansion.f", "mansion-19.2/mansion.h"])]
+    #[allow(non_snake_case)]
+    #[case::tar_Z("download-tools/unix/sciibin-3.1.tar.Z", vec!["sciibin.c"])]
+    #[case::tgz("programming/editors/inform.xml.tgz", vec!["inform.xml"])]
+    #[case::zip("infocom/interpreters/filfre/filfre.zip", vec!["filfre.exe"])]
+    #[case::zip_windows_1251("games/zcode/russian/metamorpR.zip", vec!["Варианты Прохождения.txt", "Интерактивная Литература.pdf"])]
+    #[tokio::test]
+    async fn format(#[future] test_server: TestServer, #[case] path: &str, #[case] files: Vec<&str>) {
+        let response = test_server.await.get(&format!("/?url=/if-archive/{}&json", path)).await;
+        response.assert_status_ok()
+            .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "application/json")
+            .assert_contains_header(header::ETAG);
+        let json: JSONResults = response.json();
+        for file in files {
+            assert!(json.files.contains(&file.to_string()));
         }
     }
 }

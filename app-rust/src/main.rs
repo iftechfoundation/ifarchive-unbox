@@ -34,7 +34,9 @@ async fn main() {
 
     let client = reqwest::Client::new();
 
-    let (cache, archive_index) = ZipCache::new(&client, &options).await.unwrap();
+    let archive_index = ArchiveIndex::new(&client, &options).await.unwrap();
+
+    let cache = ZipCache::new(&archive_index, &client, &options).await.unwrap();
 
     let app = setup_router(&archive_index, &cache, &options);
 

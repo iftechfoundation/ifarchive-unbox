@@ -200,68 +200,79 @@ pub async fn extract_file(
 #[cfg(test)]
 mod test {
     use axum_test::TestServer;
+    use encoding_rs::WINDOWS_1251;
     use rstest::*;
     use crate::app::test::test_server;
     use super::*;
 
 // TODO: check gzip encoding
-// Particular if https://github.com/JosephLenton/axum-test/issues/219 is ever implemented
+// Particularly if https://github.com/JosephLenton/axum-test/issues/219 is ever implemented
 
-    pub mod formats {
+    #[rstest]
+    #[case::tar_gz("/07cf36hsc8/fizmo-0.6.1/README.txt", "plain", "Fizmo is a Z-Machine interpreter")]
+    #[allow(non_snake_case)]
+    #[case::tar_Z("/0ec66tdek2/README", "plain", "sciibin  - view and extract from binscii files")]
+    #[case::zip("/0ia9p4q5q4/helpers.ini", "plain", "about")]
+    #[case::zip_implode("/2henxb723r/TEXT.TXT", "plain", "YOU ARE STANDING AT THE END OF A ROAD")]
+    #[case::zip_shrink("/2henxb723r/YES.FOR", "x-fortran", "C  CALL YESX (BELOW) WITH MESSAGES FROM SECTION 6.")]
+    #[tokio::test]
+    async fn format(#[future] test_server: TestServer, #[case] path: &str, #[case] expected_content_type: &str, #[case] search_text: &str) {
+        test_server.await.get(path).await
+            .assert_status_ok()
+            .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, format!("text/{}; charset=UTF-8", expected_content_type))
+            .assert_contains_header(header::ETAG)
+            .assert_text_contains(search_text);
+    }
+
+    #[rstest]
+    #[case::binary("/0ia9p4q5q4/filfre.exe", "application/octet-stream", _)]
+    #[case::gblorb("/2jxm5epanu/Nightfall.gblorb", "application/x-blorb;profile=\"glulx\"", _)]
+    #[case::mp3("/2rffvaiqp8/gorgocomehome.mp3", "audio/mpeg", _)]
+    #[case::pdf("/2jxm5epanu/Nightfall%20Map.pdf", "application/pdf", _)]
+    #[case::png("/2rffvaiqp8/images/captain.png", "image/png", true)]
+    #[case::unknown("/19ozsz9ik1/CASTLE2.D$$", "application/octet-stream", _)]
+    #[tokio::test]
+    async fn content_type(#[future] test_server: TestServer, #[case] path: &str, #[case] expected_content_type: &str, #[case(default)] skip_response_encoding: bool) {
+        let response = test_server.await.get(path)
+            .add_header(header::ACCEPT_ENCODING, "gzip").await;
+        response.assert_status_ok()
+            .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, expected_content_type)
+            .assert_contains_header(header::ETAG);
+        if !skip_response_encoding {
+            response.assert_header(header::CONTENT_ENCODING, "gzip");
+        }
+    }
+
+    pub mod unicode {
         use super::*;
 
         #[rstest]
         #[tokio::test]
-        async fn zip(#[future] test_server: TestServer) {
-            test_server.await.get("/0ia9p4q5q4/helpers.ini")
-                .await
+        async fn utf8(#[future] test_server: TestServer) {
+            test_server.await.get("/2ko14bjbpt/Biblioteca.html")
+                .add_header(header::HOST, "2ko14bjbpt.localhost").await
                 .assert_status_ok()
                 .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .assert_header(header::CACHE_CONTROL, "max-age=1")
-                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
+                .assert_header(header::CONTENT_TYPE, "text/html; charset=UTF-8")
                 .assert_contains_header(header::ETAG)
-                .assert_text_contains("about");
+                .assert_text_contains("El astronauta regresó y reprogramó la computadora");
         }
 
         #[rstest]
         #[tokio::test]
-        async fn zip_implode(#[future] test_server: TestServer) {
-            test_server.await.get("/2henxb723r/TEXT.TXT")
-                .await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
-                .assert_text_contains("1,YOU ARE STANDING AT THE END OF A ROAD BEFORE A SMALL BRICK BUILDING.");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn zip_shrink(#[future] test_server: TestServer) {
-            test_server.await.get("/2henxb723r/YES.FOR")
-                .await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/x-fortran; charset=UTF-8")
-                .assert_text_contains("C  CALL YESX (BELOW) WITH MESSAGES FROM SECTION 6.");
-        }
-
-        #[rstest]
-        #[tokio::test]
-        async fn tar_gz(#[future] test_server: TestServer) {
-            test_server.await.get("/07cf36hsc8/fizmo-0.6.1/README.txt")
-                .await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
-                .assert_text_contains(r#"Fizmo is a Z-Machine interpreter ("Fizmo Interprets Z-Machine Opcodes")"#);
-        }
-
-        #[rstest]
-        #[tokio::test]
-        #[allow(non_snake_case)]
-        async fn tar_Z(#[future] test_server: TestServer) {
-            test_server.await.get("/0ec66tdek2/README")
-                .await
-                .assert_status_ok()
-                .assert_header(header::CONTENT_TYPE, "text/plain; charset=UTF-8")
-                .assert_text_contains("sciibin  - view and extract from binscii files");
+        async fn windows_1251(#[future] test_server: TestServer) {
+            let response = test_server.await.get("/1uocvi9esl/Варианты%20Прохождения.txt").await;
+            response.assert_status_ok()
+                .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .assert_header(header::CACHE_CONTROL, "max-age=1")
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=windows-1251")
+                .assert_contains_header(header::ETAG);
+            assert!(WINDOWS_1251.decode(response.as_bytes()).0.contains("Как достать свиток из трубки"));
         }
     }
 }

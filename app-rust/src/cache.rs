@@ -66,14 +66,10 @@ pub struct ZipCacheInner {
 type SharedFutureZipFile = Shared<BoxFuture<'static, Result<ZipFile, UnboxerError>>>;
 
 impl ZipCache {
-    /** `ZipCache::new` returns both a `ZipCache` and an `ArchiveIndexShared` because they have references to each other */
-    pub async fn new(client: &Client, options: &UnboxerOptions) -> Result<(ZipCache, ArchiveIndex), Box<dyn Error>> {
+    pub async fn new(archive_index: &ArchiveIndex, client: &Client, options: &UnboxerOptions) -> Result<ZipCache, Box<dyn Error>> {
         // Empty an old cache directory by deleting and recreating it
         let _ = fs::remove_dir_all(CACHE_FOLDER).await;
         fs::create_dir(CACHE_FOLDER).await?;
-
-        // Create an ArchiveIndexShared
-        let archive_index = ArchiveIndex::new(client, options).await?;
 
         let cache = ZipCache(Arc::new(Mutex::new(ZipCacheInner {
             archive_index: archive_index.clone(),
@@ -90,18 +86,11 @@ impl ZipCache {
 
         // Set up a callback for when the IF Archive's index has been updated
         let cache_for_callback = cache.clone();
-        let update_callback = move |files: &ArchiveIndexHashToFile| {
-            cache_for_callback.lock().unwrap().cache.retain(|hash, file| {
-                // Remove any files which either no longer exist, or have the wrong timestamp
-                if let Some(file_data) = files.get(hash) && file.timestamp == file_data.timestamp {
-                    return true;
-                }
-                false
-            });
-        };
-        archive_index.set_callback(Box::new(update_callback));
+        archive_index.set_callback(Box::new(move |files: &ArchiveIndexHashToFile| {
+            cache_for_callback.update_from_index(files);
+        }));
 
-        Ok((cache, archive_index))
+        Ok(cache)
     }
 
     /** Get a zip file out of the cache */
@@ -134,6 +123,16 @@ impl ZipCache {
 
     pub fn len(&self) -> usize {
         self.lock().unwrap().cache.len()
+    }
+
+    pub fn update_from_index(&self, files: &ArchiveIndexHashToFile) {
+        self.lock().unwrap().cache.retain(|hash, file| {
+            // Remove any files which either no longer exist, or have the wrong timestamp
+            if let Some(file_data) = files.get(hash) && file.timestamp == file_data.timestamp {
+                return true;
+            }
+            false
+        });
     }
 
     async fn into_download(self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
@@ -556,11 +555,15 @@ pub mod test {
 
         let files = [
             "download-tools/unix/sciibin-3.1.tar.Z",
+            "games/agt/WizCastle2.zip",
+            "games/glulx/Nightfall.zip",
             "games/ink/A Woman's Duty.zip",
             "games/pc/adv350de.zip",
             "games/pc/mansion-19.2.tar.gz",
             "games/pc/spanish/zoo.zip",
             "games/source/inform/eliza.zip",
+            "games/twine/EscapeFromClusterZeta.zip",
+            "games/twine/spanish/biblioteca.zip",
             "games/zcode/russian/metamorpR.zip",
             "infocom/interpreters/filfre/filfre.zip",
             "infocom/interpreters/fizmo/fizmo-0.6.1.tar.gz",
