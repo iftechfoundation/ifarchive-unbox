@@ -48,7 +48,7 @@ pub struct UnboxerOptionsCache {
 pub struct UnboxerOptionsIndex {
     #[default = "https://ifarchive.org/indexes/Master-Index.xml"]
     pub index_url: String,
-    pub recheck_key: Option<String>,
+    pub recheck_key: String,
     #[default = 5]
     /** Cache rechecking period in minutes */
     pub recheck_period: u64,

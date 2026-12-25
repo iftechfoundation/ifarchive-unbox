@@ -73,7 +73,7 @@ struct RecheckQuery {
     recheck_index: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct RecheckForm {
     key: Option<String>,
 }
@@ -87,8 +87,8 @@ async fn recheck_index(
         return Ok((StatusCode::BAD_REQUEST, "Invalid request").into_response());
     }
     let key = state.options.index.recheck_key;
-    if key.is_some() {
-        if key != form.key {
+    if !key.is_empty() {
+        if Some(key) != form.key {
             return Ok((StatusCode::UNAUTHORIZED, "Secret key does not match").into_response());
         }
     }
@@ -113,7 +113,7 @@ async fn status(
     ).into_response())
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct StatusResults {
     cache_entries: usize,
     index_files: usize,
@@ -160,9 +160,49 @@ pub mod test {
         let router = TEST_APP.get_or_init(async || {
             setup_router(&test_archive_index_static, &test_zip_cache.await, &UnboxerOptions {
                 domain: String::from("localhost"),
+                index: UnboxerOptionsIndex {
+                    recheck_key: String::from("key"),
+                    ..Default::default()
+                },
                 ..Default::default()
             })
         }).await.clone();
         TestServer::new(router)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn status(#[future] test_server: TestServer) {
+        let response = test_server.await.get("/status").await;
+        response.assert_status_ok()
+            .assert_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .assert_header(header::CACHE_CONTROL, "private, no-cache, no-store")
+            .assert_header(header::CONTENT_TYPE, "application/json");
+        let json: StatusResults = response.json();
+        assert!(json.status == "ok");
+    }
+
+    mod error {
+        use super::*;
+
+        #[rstest]
+        #[tokio::test]
+        async fn recheck_index_no_key(#[future] test_server: TestServer) {
+            test_server.await.post("/?recheck_index")
+                .form(&()).await
+                .assert_status_bad_request()
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                .assert_text_contains("Invalid request");
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn recheck_index_wrong_key(#[future] test_server: TestServer) {
+            test_server.await.post("/?recheck_index")
+                .form(&RecheckForm { key: Some(String::from("badkey")) }).await
+                .assert_status_unauthorized()
+                .assert_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                .assert_text_contains("Secret key does not match");
+        }
     }
 }

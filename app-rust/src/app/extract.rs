@@ -26,6 +26,8 @@ use unicase::UniCase;
 
 use crate::*;
 
+const CACHE_CONTROL_YEAR: &str = "max-age=31536000";
+
 // We'll use this constant to generate ETags, so that caches can be invalidated if we change how things are output
 const EXTRACT_VERSION: u32 = 1;
 
@@ -78,7 +80,7 @@ pub async fn extract_file(
         // Unsafe file on main domain
         if subdomains_count == 0 && UNSAFE_FILES.is_match(&path) {
             return Ok((
-                [(header::CACHE_CONTROL, "max-age=31536000")],
+                [(header::CACHE_CONTROL, CACHE_CONTROL_YEAR)],
                 Redirect::permanent(&format!("//{}.{}/{}/{}", hash, state.options.domain, hash, utf8_percent_encode(&path, REDIRECT_FILE_SET))),
             ).into_response());
         }
@@ -93,7 +95,7 @@ pub async fn extract_file(
     let etag = format!("\"{:x}:{:x}\"", EXTRACT_VERSION, file_data.timestamp);
     let mut response = Response::builder().header(header::ETAG, &etag);
     if let Some(lastmod) = query.lastmod && !lastmod.is_empty() {
-        response = response.header(header::CACHE_CONTROL, "max-age=31536000");
+        response = response.header(header::CACHE_CONTROL, CACHE_CONTROL_YEAR);
     }
     if request.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == &etag) {
         return Ok(response.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap());
@@ -302,5 +304,28 @@ mod test {
         if does_match {
             response.assert_text("");
         }
+    }
+
+    #[rstest]
+    #[case::no_hash("/fakehash/file.txt", "Unknown file hash")]
+    #[case::no_file("/0ia9p4q5q4/README", "does not contain file")]
+    #[tokio::test]
+    async fn error(#[future] test_server: TestServer, #[case] url: &str, #[case] msg: &str) {
+        test_server.await.get(url).await
+            .assert_status_not_found()
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .assert_text_contains(msg);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn error_too_many_subdomains(#[future] test_server: TestServer) {
+        test_server.await.get("/23trpo9d1a/SHERLOCK.HTM")
+            .add_header(header::HOST, "double.subdomains.localhost").await
+            .assert_status_bad_request()
+            .assert_header(header::CACHE_CONTROL, CACHE_CONTROL_YEAR)
+            .assert_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .assert_text_contains("Too many subdomains");
     }
 }

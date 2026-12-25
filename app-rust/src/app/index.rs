@@ -265,6 +265,7 @@ mod test {
     use crate::app::test::test_server;
     use super::*;
 
+    const CACHE_CONTROL_YEAR: u32 = 31536000;
     const FILFRE_INDEX: &str = "/?url=/if-archive/infocom/interpreters/filfre/filfre.zip";
 
     pub mod index {
@@ -462,5 +463,19 @@ mod test {
         if does_match {
             response.assert_text("");
         }
+    }
+
+    #[rstest]
+    #[case::wrong_domain("https://iplayif.com/fake/file.zip", StatusCode::BAD_REQUEST, CACHE_CONTROL_YEAR, "we don't support files from outside the IF Archive")]
+    #[case::bad_path("/infocom/interpreters/filfre/filfre.zip", StatusCode::FORBIDDEN, CACHE_CONTROL_YEAR, "we don't support files outside the if-archive tree")]
+    #[case::no_file("/if-archive/fake/file.zip", StatusCode::NOT_FOUND, 1, "Unknown file")]
+    #[case::open_no_file("/if-archive/infocom/interpreters/filfre/filfre.zip&open=README", StatusCode::NOT_FOUND, 1, "No matching file")]
+    #[tokio::test]
+    async fn error(#[future] test_server: TestServer, #[case] url: &str, #[case] status_code: StatusCode, #[case] cache_control: u32, #[case] msg: &str) {
+        test_server.await.get(&format!("/?url={}", url)).await
+            .assert_status(status_code)
+            .assert_header(header::CACHE_CONTROL, format!("max-age={}", cache_control))
+            .assert_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .assert_text_contains(msg);
     }
 }

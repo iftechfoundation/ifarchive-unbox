@@ -250,15 +250,7 @@ describe('Subdomains and redirects', () => {
     })
 })
 
-describe('Status and updating the archive index', () => {
-    test('Status', async () => {
-        await server.get('/status')
-        .expect(200)
-        .expect('Cache-Control', 'private, no-cache, no-store')
-        .expect('Content-Type', /json/)
-        .expect(/{"cache_entries":\d+,"index_files":\d+,"status":"ok"}/)
-    })
-
+describe('Updating the archive index', () => {
     test('Check the index (unchanged)', async () => {
         await server.post('/?recheck_index')
         .type('form')
@@ -363,57 +355,6 @@ describe('Cache eviction', () => {
         .expect(200)
         .expect(res => res.body.cache_entries === 1)
         assert(fs.readdirSync('data/cache/').length === 1, 'Cache folder had more files than expected')
-    })
-})
-
-describe('Errors', () => {
-    test('Non existent archive', async () => {
-        await server.get('/?url=/if-archive/fake/file.zip')
-        .expect(404)
-        .expect('Cache-Control', 'max-age=1')
-        .expect(/Unknown file/)
-    })
-
-    test('Non ifarchive.org file', async () => {
-        await server.get('/?url=https://iplayif.com/fake/file.zip')
-        .expect(400)
-        .expect('Cache-Control', 'max-age=31536000')
-    })
-
-    test('ifarchive.org file outside /if-archive/ folder', async () => {
-        await server.get('/?url=/infocom/interpreters/filfre/filfre.zip')
-        .expect(403)
-        .expect('Cache-Control', 'max-age=31536000')
-    })
-
-    test('Extract non existent file (filfre.zip/README)', async () => {
-        await server.get('/0ia9p4q5q4/README')
-        .expect('Cache-Control', 'max-age=1')
-        .expect(404)
-    })
-
-    test('Open non-existent file (filfre.zip/README)', async () => {
-        await server.get('/?url=/if-archive/infocom/interpreters/filfre/filfre.zip&open=README')
-        .expect(404)
-    })
-
-    test('Too many subdomains', async () => {
-        await request('http://double.subdomains.localhost:80').get('/23trpo9d1a/SHERLOCK.HTM')
-        .expect(400)
-        .expect('Cache-Control', 'max-age=31536000')
-    })
-
-    test('Recheck the index with incorrect key', async () => {
-        await server.post('/?recheck_index')
-        .type('form')
-        .send({key: 'badkey'})
-        .expect(401)
-        .expect('Secret key does not match')
-
-        await server.post('/?recheck_index')
-        .type('form')
-        .expect(400)
-        .expect('Invalid request')
     })
 })
 
