@@ -124,7 +124,7 @@ pub async fn extract_file(
     };
 
     // Type detection
-    async fn identify_mime_type(details: &ZipFile, path: &str, id: usize) -> Result<(String, Option<String>), UnboxerError> {
+    async fn identify_mime_type(details: &ZipFile, path: &str, id: ZipFileID) -> Result<(String, Option<String>), UnboxerError> {
         let path_as_path = Utf8Path::new(&path);
         let ext = path_as_path.extension().or_else(|| path_as_path.file_name()).unwrap();
 
@@ -219,6 +219,7 @@ mod test {
     #[case::tar_Z("/0ec66tdek2/README", "plain", "sciibin  - view and extract from binscii files")]
     #[case::zip(FILFRE_HELPERS_INI, "plain", "about")]
     #[case::zip_implode("/2henxb723r/TEXT.TXT", "plain", "YOU ARE STANDING AT THE END OF A ROAD")]
+    #[case::zip_nested("/2g9vamc0mr/capsula.zip/Solutio.txt", "plain", "Soluzione de \"LA CAPSULA\"")]
     #[case::zip_shrink("/2henxb723r/YES.FOR", "x-fortran", "C  CALL YESX (BELOW) WITH MESSAGES FROM SECTION 6.")]
     #[tokio::test]
     async fn format(#[future] test_server: TestServer, #[case] path: &str, #[case] expected_content_type: &str, #[case] search_text: &str) {
@@ -309,6 +310,7 @@ mod test {
     #[rstest]
     #[case::no_hash("/fakehash/file.txt", "Unknown file hash")]
     #[case::no_file("/0ia9p4q5q4/README", "does not contain file")]
+    #[case::no_file_nested("/2g9vamc0mr/deserto.zip/fake.txt", "does not contain file")]
     #[tokio::test]
     async fn error(#[future] test_server: TestServer, #[case] url: &str, #[case] msg: &str) {
         test_server.await.get(url).await

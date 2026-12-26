@@ -431,6 +431,7 @@ mod test {
     #[case::tar_Z("download-tools/unix/sciibin-3.1.tar.Z", vec!["sciibin.c"])]
     #[case::tgz("programming/editors/inform.xml.tgz", vec!["inform.xml"])]
     #[case::zip("infocom/interpreters/filfre/filfre.zip", vec!["filfre.exe"])]
+    #[case::zip_nested("games/mini-comps/oneroom/orgc2002.zip", vec!["capsula.zip", "capsula.zip/!!__LEGGIMI__!!.htm"])]
     #[case::zip_windows_1251("games/zcode/russian/metamorpR.zip", vec!["Варианты Прохождения.txt", "Интерактивная Литература.pdf"])]
     #[tokio::test]
     async fn format(#[future] test_server: TestServer, #[case] path: &str, #[case] files: Vec<&str>) {

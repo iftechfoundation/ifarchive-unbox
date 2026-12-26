@@ -162,16 +162,25 @@ pub static VALID_ORIGINS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(
 
 /** Download a URL to a file */
 pub async fn download_to_file(client: &Client, url: &str, dest: &str) -> Result<(), UnboxerError> {
-    let file = File::create(dest).await?;
-    let mut writer = BufWriter::new(file);
     let response = client.get(url).send().await?;
     if response.status() != StatusCode::OK {
         return Err(UnboxerError::Download);
     }
+    let file = File::create(dest).await?;
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        tokio::io::copy(&mut chunk?.as_ref(), &mut writer).await?;
-    }
-    writer.flush().await?;
+    write_stream_to_file!(file, stream);
     Ok(())
 }
+
+/** Write a stream to a tokio File */
+#[macro_export]
+macro_rules! write_stream_to_file {
+    ($file:ident, $stream:ident) => {
+        let mut writer = BufWriter::new($file);
+        while let Some(chunk) = $stream.next().await {
+            tokio::io::copy(&mut chunk?.as_ref(), &mut writer).await?;
+        }
+        writer.flush().await?;
+    };
+}
+pub(crate) use write_stream_to_file;
