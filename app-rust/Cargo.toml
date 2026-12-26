@@ -47,3 +47,4 @@ zip = { version = "=9.10.0", features = ["legacy-zip"] }
 [dev-dependencies]
 axum-test = "21.1.0"
 rstest = "0.29.1"
+tempfile = "3"

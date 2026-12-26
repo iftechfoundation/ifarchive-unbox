@@ -42,7 +42,7 @@ use zip::unstable::read::ZipIterable;
 use super::*;
 
 const BUFFER_SIZE: usize = 32768;
-const CACHE_FOLDER: &str = "data/cache/";
+const CACHE_FOLDER: &str = "data/cache";
 
 #[derive(Debug, Default)]
 enum ArchiveType {
@@ -59,6 +59,7 @@ pub struct ZipCacheInner {
     archive_index: ArchiveIndex,
     archive_url: String,
     cache: CLruCache<FileHash, ZipFile, RandomState, ZipFileScale>,
+    cache_folder: String,
     client: Client,
     download_counter: u32,
     pending_downloads: AHashMap<FileHash, SharedFutureZipFile>,
@@ -70,7 +71,10 @@ impl ZipCache {
         // Empty an old cache directory by deleting and recreating it
         let _ = fs::remove_dir_all(CACHE_FOLDER).await;
         fs::create_dir(CACHE_FOLDER).await?;
+        Ok(Self::new_in(archive_index, client, options, CACHE_FOLDER))
+    }
 
+    fn new_in(archive_index: &ArchiveIndex, client: &Client, options: &UnboxerOptions, cache_folder: &str) -> Self {
         let cache = ZipCache(Arc::new(Mutex::new(ZipCacheInner {
             archive_index: archive_index.clone(),
             archive_url: options.archive_url.clone(),
@@ -79,6 +83,7 @@ impl ZipCache {
                 .with_hasher(RandomState::new())
                 .with_scale(ZipFileScale),
             ),
+            cache_folder: cache_folder.into(),
             client: client.clone(),
             download_counter: 0,
             pending_downloads: AHashMap::new(),
@@ -90,7 +95,7 @@ impl ZipCache {
             cache_for_callback.update_from_index(files);
         }));
 
-        Ok(cache)
+        cache
     }
 
     /** Get a zip file out of the cache */
@@ -136,12 +141,11 @@ impl ZipCache {
     }
 
     async fn into_download(self, hash: FileHash) -> Result<ZipFile, UnboxerError> {
-        let download_counter = {
+        let dest_path = {
             let mut self_locked = self.lock()?;
             self_locked.download_counter = self_locked.download_counter.wrapping_add(1);
-            self_locked.download_counter
+            format!("{}/{}_{:x}", self_locked.cache_folder, hash, self_locked.download_counter)
         };
-        let dest_path = format!("{}{}_{:x}", CACHE_FOLDER, hash, download_counter);
         let response = self.into_download_inner(hash, dest_path.as_str()).await;
 
         // Remove the pending download now, no matter what happened
@@ -548,6 +552,7 @@ pub mod test {
                 .with_hasher(RandomState::new())
                 .with_scale(ZipFileScale),
             ),
+            cache_folder: CACHE_FOLDER.into(),
             client: reqwest::Client::new(),
             download_counter: 0,
             pending_downloads: AHashMap::new(),
@@ -576,3 +581,6 @@ pub mod test {
         cache
     }
 }
+
+#[cfg(test)]
+mod pending_download;
