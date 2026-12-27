@@ -38,6 +38,8 @@ pub enum UnboxerError {
 
     // And then wrap some other errors
     #[error("HTTP header error")]
+    Askama(#[from] Arc<askama::Error>),
+    #[error("HTTP header error")]
     HttpHeader(#[from] Arc<http::header::ToStrError>),
     #[error("io error")]
     Io(#[from] Arc<std::io::Error>),
@@ -47,8 +49,6 @@ pub enum UnboxerError {
     Poison,
     #[error("quick-xml deserialize error")]
     QuickXmlDeError(#[from] Arc<DeError>),
-    #[error("render error")]
-    Render(#[from] Arc<handlebars::RenderError>),
     #[error("reqwest error")]
     Reqwest(#[from] Arc<reqwest::Error>),
     #[error("zip error")]
@@ -68,10 +68,10 @@ macro_rules! from_err {
 }
 
 from_err!(
+    askama::Error => Askama,
     http::header::ToStrError => HttpHeader,
     std::io::Error => Io,
     tokio::task::JoinError => Join,
-    handlebars::RenderError => Render,
     reqwest::Error => Reqwest,
     DeError => QuickXmlDeError,
 );
@@ -87,7 +87,7 @@ impl IntoResponse for UnboxerError {
         (match self {
             UnboxerError::Download => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
-        }, self.to_string()).into_response()
+        }, format!("{:?}", self)).into_response()
     }
 }
 

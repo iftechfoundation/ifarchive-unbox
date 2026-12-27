@@ -12,13 +12,10 @@ https://github.com/iftechfoundation/ifarchive-unbox
 mod extract;
 mod index;
 
-use std::sync::Arc;
-
 use axum::extract::{Query, State};
 use axum::{Form, middleware, Router};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use handlebars::Handlebars;
 use http::{header, Method, StatusCode};
 use http::uri::Authority;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
@@ -32,12 +29,11 @@ use crate::*;
 pub const REDIRECT_FILE_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'/');
 
 #[derive(Clone)]
-pub struct UnboxerAppState<'a> {
+pub struct UnboxerAppState {
     archive_index: ArchiveIndex,
     cache: ZipCache,
     options: UnboxerOptions,
     subdomains_count: usize,
-    templates: Arc<Handlebars<'a>>,
 }
 
 pub fn setup_router(archive_index: &ArchiveIndex, cache: &ZipCache, options: &UnboxerOptions) -> Router {
@@ -47,7 +43,6 @@ pub fn setup_router(archive_index: &ArchiveIndex, cache: &ZipCache, options: &Un
         cache: cache.clone(),
         options: options.clone(),
         subdomains_count: authority.host().split(".").count(),
-        templates: Arc::new(setup_templates()),
     };
 
     let cache_control = header::HeaderValue::from_str(&format!("max-age={}", options.cache.max_age)).unwrap();
@@ -80,7 +75,7 @@ struct RecheckForm {
 
 async fn recheck_index(
     Query(query): Query<RecheckQuery>,
-    State(state): State<UnboxerAppState<'_>>,
+    State(state): State<UnboxerAppState>,
     Form(form): Form<RecheckForm>,
 ) -> Result<Response, UnboxerError> {
     if query.recheck_index.is_none() || form.key.is_none() {
@@ -100,7 +95,7 @@ async fn recheck_index(
 }
 
 async fn status(
-    State(state): State<UnboxerAppState<'_>>,
+    State(state): State<UnboxerAppState>,
 ) -> Result<Response, UnboxerError> {
     Ok((
         StatusCode::OK,

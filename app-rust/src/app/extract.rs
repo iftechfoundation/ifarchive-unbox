@@ -43,7 +43,7 @@ pub async fn extract_file(
     Path((hash, path)): Path<(FileHash, String)>,
     Query(query): Query<ExtractQuery>,
     RawQuery(raw_query): RawQuery,
-    State(state): State<UnboxerAppState<'_>>,
+    State(state): State<UnboxerAppState>,
     request: Request<Body>,
 ) -> Result<Response, UnboxerError> {
     // Check we have a valid hash

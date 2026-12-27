@@ -16,14 +16,12 @@ mod archive_index;
 mod cache;
 mod common;
 mod options;
-mod templates;
 
 use app::*;
 use archive_index::*;
 use cache::*;
 use common::*;
 use options::*;
-use templates::*;
 
 #[tokio::main]
 async fn main() {

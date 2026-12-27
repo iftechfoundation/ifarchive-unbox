@@ -11,6 +11,7 @@ https://github.com/iftechfoundation/ifarchive-unbox
 
 use std::sync::LazyLock;
 
+use askama::Template;
 use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::response::{Html, IntoResponse, Json, Redirect, Response};
@@ -28,6 +29,9 @@ static HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.html?$")
 /** An index.html file */
 static INDEX_HTML_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)index\.html?$").unwrap());
 
+/** Splitting a nested zip path */
+static NESTED_ZIP_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?\.zip)/(.+)$").unwrap());
+
 // We'll use this constant to generate ETags, so that caches can be invalidated if we change how things are output
 const INDEX_VERSION: u32 = 1;
 
@@ -41,12 +45,12 @@ pub struct IndexQuery {
 
 pub async fn index(
     Query(query): Query<IndexQuery>,
-    State(state): State<UnboxerAppState<'_>>,
+    State(state): State<UnboxerAppState>,
     request: Request<Body>,
 ) -> Result<Response, UnboxerError> {
     // No URL - show the index page
     let Some(url) = query.url else {
-        return Ok(Html::from(state.templates.render("index", &())?).into_response());
+        return Ok(Html(IndexResults {}.render()?).into_response());
     };
     let url = url.as_str().trim().to_string();
 
@@ -169,18 +173,22 @@ pub async fn index(
             ).into_response());
         }
         else {
-            return Ok((response.body(()).unwrap(), Html::from(state.templates.render("list", &ListResults {
+            let results = results.into_iter().map(|file| IndexFile {
+                path: file,
+                ..Default::default()
+            }).collect();
+            let list_results = ListResults {
                 all_link: true,
-                canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
                 domain: &state.options.domain,
                 files: results,
                 hash: file_data.hash,
                 label: &format!("Files matching {} in", search),
                 path: &file_path,
                 subdomains: state.options.subdomains,
-                title: Some(base_filename.to_string()),
+                title: base_filename.to_string(),
                 ..Default::default()
-            })?)).into_response());
+            };
+            return Ok((response.body(()).unwrap(), Html(list_results.render()?)).into_response());
         }
     }
 
@@ -221,20 +229,40 @@ pub async fn index(
         },
     };
 
+    // Process files for the index (especially nested zips)
+    // Because they're already sorted we can process them in order
+    let mut results: Vec<IndexFile> = Vec::new();
+    for file in files {
+        if let Some(captures) = NESTED_ZIP_PATH.captures(&file) {
+            let nested = captures.get(2).unwrap().as_str().to_string();
+            results.last_mut().unwrap().nested.push(nested);
+        }
+        else {
+            results.push(IndexFile {
+                path: file.clone(),
+                ..Default::default()
+            });
+        }
+    }
+
     // Show the list of files
-    Ok((response.body(()).unwrap(), Html::from(state.templates.render("list", &ListResults {
-        canonical: Some(format!("//{}/?url=/if-archive/{}", state.options.domain, file_path)),
+    let list_results = ListResults {
         domain: &state.options.domain,
-        files,
+        files: results,
         hash: file_data.hash,
         label: "Contents of",
         path: &file_path,
         start_html,
         subdomains: state.options.subdomains,
-        title: Some(base_filename.to_string()),
+        title: base_filename.to_string(),
         ..Default::default()
-    })?)).into_response())
+    };
+    Ok((response.body(()).unwrap(), Html(list_results.render()?)).into_response())
 }
+
+#[derive(Template)]
+#[template(path = "index.html")]
+struct IndexResults {}
 
 #[derive(Deserialize, Serialize)]
 struct JSONResults {
@@ -242,18 +270,57 @@ struct JSONResults {
     hash: FileHash,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Template)]
+#[template(path = "list.html")]
 struct ListResults<'a> {
     all_link: bool,
-    canonical: Option<String>,
     domain: &'a str,
-    files: Vec<String>,
+    files: Vec<IndexFile>,
     hash: FileHash,
     label: &'a str,
     path: &'a str,
     start_html: Option<String>,
     subdomains: bool,
-    title: Option<String>,
+    title: String,
+}
+
+impl<'a> ListResults<'a> {
+    pub fn canonical(&self) -> String {
+        format!("//{}/?url=/if-archive/{}", self.domain, utf8_percent_encode(self.path, REDIRECT_FILE_SET))
+    }
+
+    pub fn make_url(&self, path: &str) -> String {
+        let mut url = String::new();
+        if self.subdomains && UNSAFE_FILES.is_match(path) {
+            url.push_str(&format!("//{}.{}", self.hash, self.domain));
+        }
+        url.push_str(&format!("/{}/{}", self.hash, utf8_percent_encode(path, REDIRECT_FILE_SET)));
+        url
+    }
+}
+
+#[derive(Clone, Default)]
+struct IndexFile {
+    nested: Vec<String>,
+    path: String,
+}
+
+#[derive(Template)]
+#[template(path = "file.html")]
+struct IndexFileResult<'a> {
+    nested: &'a Vec<String>,
+    path: &'a str,
+    result: &'a ListResults<'a>,
+}
+
+impl<'a> IndexFileResult<'a> {
+    pub fn url(&self) -> String {
+        self.result.make_url(self.path)
+    }
+
+    pub fn url_nested(&self, nested: &str) -> String {
+        self.result.make_url(&format!("{}/{}", self.path, nested))
+    }
 }
 
 #[cfg(test)]
@@ -321,7 +388,7 @@ mod test {
 
         #[rstest]
         #[case::zoo("games/pc/spanish/zoo.zip", r#"<a href="/0impc5w62r/G%23ZOO.0">G#ZOO.0</a>"#)]
-        #[case::a_womans_duty("games/ink/A+Woman's+Duty.zip", r#"<a href="//26kcyupiop.localhost/26kcyupiop/A%20Woman%27s%20Duty/index.html">A Woman&#x27;s Duty/index.html</a>"#)]
+        #[case::a_womans_duty("games/ink/A+Woman's+Duty.zip", r#"<a href="//26kcyupiop.localhost/26kcyupiop/A%20Woman%27s%20Duty/index.html">A Woman&#39;s Duty/index.html</a>"#)]
         #[tokio::test]
         async fn encodes_url_unsafe_characters(#[future] test_server: TestServer, #[case] path: &str, #[case] link_html: &str) {
             test_server.await.get(&format!("/?url=/if-archive/{}", path)).await

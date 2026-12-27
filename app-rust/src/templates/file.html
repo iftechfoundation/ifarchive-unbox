@@ -1,0 +1,9 @@
+<a href="{{ url() }}">{{ path }}</a>
+{%if !nested.is_empty() +%}
+    <details>
+        <summary>Contents of {{+ path }}</summary>
+        {% for nested in nested +%}
+            <li><a href="{{ url_nested(nested) }}">{{ nested }}</a></li>
+        {% endfor +%}
+    </details>
+{% endif %}

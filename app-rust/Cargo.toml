@@ -10,6 +10,7 @@ repository = "https://github.com/iftechfoundation/ifarchive-unbox"
 
 [dependencies]
 ahash = "0.8.17"
+askama = "0.16.1"
 async-compression = { version = "0.4.54", features = ["gzip", "tokio"] }
 async-tar = { version = "0.7.0", default-features = false, features = ["runtime-tokio"] }
 axum = { version = "0.8.9", features = ["macros"] }
@@ -20,7 +21,6 @@ encoding_rs = "0.8.44"
 enum_dispatch = "0.3.13"
 file_type = "0.9.0"
 futures = "0.3.34"
-handlebars = "6.4.4"
 http = "1.6.0"
 httpdate = "1.0.4"
 mime_guess = "2.0.5"

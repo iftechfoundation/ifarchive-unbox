@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title +}} - IF Archive Unboxing Service{% endblock %}
+
+{% block canonical %}<link rel="canonical" href="{{ canonical() }}">{% endblock %}
+
+{% block content %}
+    <div class="Description">
+        {%if let Some(start_html) = start_html %}
+            <form class="StartForm" action="{{ make_url(start_html) }}">
+                <button class="Button StartButton" type="submit">Open {{+ start_html }}</button>
+            </form>
+        {% endif %}
+        <h2>{{ label +}} <a href="https://ifarchive.org/if-archive/{{ path | urlencode }}">{{ path }}</a></h2>
+        {%if files.is_empty() %}
+            <p>No matching files</p>
+        {% else %}
+            <div class="ListBox">
+                <ul>
+                    {% for file in files +%}
+                        <li>
+                            {{ IndexFileResult {
+                                nested: file.nested,
+                                path: file.path,
+                                result: self,
+                            } | safe }}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+        {%if all_link %}
+            <p><a href="/?url=/if-archive/{{ path | urlencode }}">See all files</a></p>
+        {% endif %}
+    </div>
+{% endblock %}
