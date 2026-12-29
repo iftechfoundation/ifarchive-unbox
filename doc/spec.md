@@ -60,7 +60,7 @@ This will [launch the game immediately][exlistopen] by redirecting to `index.htm
 
 [exlistopen]: https://unbox.ifarchive.org/?url=https%3A%2F%2Fifarchive.org%2Fif-archive%2Fgames%2Ftwine%2FAbsent_Heroes.zip&open=index.html
 
-If the named file is not found, Unbox will look for another file with the same suffix. (This is a concession to misnamed links in IFDB. See the `open_file_of_same_type` option.)
+If the named file is not found, Unbox will look for another file with the same suffix. (This is a concession to misnamed links in IFDB. See the `open_file_of_same_type` option.) If it cannot open a file in a recognized package, the error page links to the package contents.
 
 - `&search=STRING`
 

@@ -108,6 +108,7 @@ pub async fn index(
 
     // Open (redirect) to a specific file
     if let Some(open) = query.open {
+        let plain_error = query.json.is_some();
         let mut open = open.as_str().trim().to_string();
 
         // Check for the exact file path
@@ -118,14 +119,19 @@ pub async fn index(
         // Look for a file case insensitively, possibly in a subfolder
         let open_regex = match Regex::new(&format!(r"(?i)(^|/){}$", regex::escape(&open))) {
             Ok(regex) => regex,
-            Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid search term").into_response()),
+            Err(_) => return open_error(StatusCode::BAD_REQUEST, "Invalid search term", &file_path, plain_error),
         };
         let results: Vec<&String> = files.iter().filter(|file| open_regex.is_match(file)).collect();
         if results.len() == 1 {
             return Ok(Redirect::permanent(&format!("/{}/{}", file_data.hash, utf8_percent_encode(results[0], REDIRECT_FILE_SET))).into_response());
         }
         if !results.is_empty() {
-            return Ok((StatusCode::BAD_REQUEST, format!("Filename is not unique: {}", open)).into_response());
+            return open_error(
+                StatusCode::BAD_REQUEST,
+                &format!("Filename is not unique: {}", open),
+                &file_path,
+                plain_error,
+            );
         }
 
         // No matching file, but if enabled we can look for another file of the same type
@@ -137,7 +143,7 @@ pub async fn index(
             if let Some(extension) = Utf8Path::new(&open).extension() {
                 let same_type_regexp = match Regex::new(&format!(r"(?i)\.{}$", regex::escape(extension))) {
                     Ok(regex) => regex,
-                    Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid search term").into_response()),
+                    Err(_) => return open_error(StatusCode::BAD_REQUEST, "Invalid search term", &file_path, plain_error),
                 };
                 let results: Vec<&String> = files.iter().filter(|file| same_type_regexp.is_match(file)).collect();
                 if results.len() == 1 {
@@ -145,7 +151,7 @@ pub async fn index(
                 }
             }
         }
-        return Ok((StatusCode::NOT_FOUND, "No matching file").into_response());
+        return open_error(StatusCode::NOT_FOUND, "No matching file", &file_path, plain_error);
     }
 
     // Send the ETag used for revalidation
@@ -258,6 +264,30 @@ pub async fn index(
         ..Default::default()
     };
     Ok((response.body(()).unwrap(), Html(list_results.render()?)).into_response())
+}
+
+fn open_error(
+    status: StatusCode,
+    message: &str,
+    file_path: &str,
+    plain: bool,
+) -> Result<Response, UnboxerError> {
+    if plain {
+        return Ok((status, message.to_string()).into_response());
+    }
+
+    // The index decodes both the query value and the archive URL in it.
+    let path = file_path.replace('%', "%25");
+    let index_url = format!("/?url=/if-archive/{}", utf8_percent_encode(&path, REDIRECT_FILE_SET));
+    let page = OpenError { message, index_url };
+    Ok((status, Html(page.render()?)).into_response())
+}
+
+#[derive(Template)]
+#[template(path = "open_error.html")]
+struct OpenError<'a> {
+    message: &'a str,
+    index_url: String,
 }
 
 #[derive(Template)]
@@ -534,10 +564,32 @@ mod test {
     }
 
     #[rstest]
+    #[case::plain(FILFRE_INDEX, FILFRE_INDEX)]
+    #[case::spaces_and_apostrophe(
+        "/?url=/if-archive/games/ink/A+Woman's+Duty.zip",
+        "/?url=/if-archive/games/ink/A%20Woman%27s%20Duty.zip",
+    )]
+    #[tokio::test]
+    async fn open_error_links_to_archive(
+        #[future] test_server: TestServer,
+        #[case] archive: &str,
+        #[case] index_url: &str,
+    ) {
+        let test_server = test_server.await;
+        test_server.get(&format!("{}&open=missing.file", archive)).await
+            .assert_status(StatusCode::NOT_FOUND)
+            .assert_header(header::CACHE_CONTROL, "max-age=1")
+            .assert_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .assert_text_contains("No matching file")
+            .assert_text_contains(format!(r#"<a href="{}">See all files</a>"#, index_url));
+        test_server.get(index_url).await.assert_status_ok();
+    }
+
+    #[rstest]
     #[case::wrong_domain("https://iplayif.com/fake/file.zip", StatusCode::BAD_REQUEST, CACHE_CONTROL_YEAR, "we don't support files from outside the IF Archive")]
     #[case::bad_path("/infocom/interpreters/filfre/filfre.zip", StatusCode::FORBIDDEN, CACHE_CONTROL_YEAR, "we don't support files outside the if-archive tree")]
     #[case::no_file("/if-archive/fake/file.zip", StatusCode::NOT_FOUND, 1, "Unknown file")]
-    #[case::open_no_file("/if-archive/infocom/interpreters/filfre/filfre.zip&open=README", StatusCode::NOT_FOUND, 1, "No matching file")]
+    #[case::open_no_file_json("/if-archive/infocom/interpreters/filfre/filfre.zip&open=README&json=1", StatusCode::NOT_FOUND, 1, "No matching file")]
     #[tokio::test]
     async fn error(#[future] test_server: TestServer, #[case] url: &str, #[case] status_code: StatusCode, #[case] cache_control: u32, #[case] msg: &str) {
         test_server.await.get(&format!("/?url={}", url)).await
